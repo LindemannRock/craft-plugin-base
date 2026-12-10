@@ -16,6 +16,7 @@ Utility classes for common operations:
 - **[ScheduleHelper](schedule-helper.md)** — Cron-style scheduling for recurring queue jobs (daily, daily2am, weekly, monthly, etc.) with TZ-aware next-run calculation, dropdown options, and validation allowlist
 - **[RecurringQueueHelper](recurring-queue-helper.md)** — Deployment-safe ownership for recurring queue rows, with mutex-protected bootstrap dedup and duplicate collapse
 - **[PortableQueueScheduler](portable-queue-scheduler.md)** — Absolute-target delayed scheduling with bounded SQS handoffs and native database-queue delays
+- **[Worker reservation checks](worker-reservations.md)** — decide whether a redelivered job can safely run again
 - **[ExportHelper](export-helper.md)** — CSV, JSON, and Excel exports with configurable format availability and date formatting
 - **[GeoHelper](geo-helper.md)** — Country names, dial codes, phone validation, and country select options
 - **[PluginHelper](plugin-helper.md)** — Plugin bootstrap, cache paths/keys, Redis cache safeguard, and cross-plugin detection

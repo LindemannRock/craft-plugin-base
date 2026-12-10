@@ -27,6 +27,7 @@ Common utilities and building blocks for LindemannRock Craft CMS plugins.
 - **YiiRedisConnectionHelper** — independently owned, non-persistent Yii Redis connections from Craft-compatible configuration
 - **Redis Database Diagnostics** — bounded, read-only point-in-time key counts for Craft's configured Redis-cache endpoint
 - **PortableQueueScheduler** — long-delay Craft queue scheduling with bounded SQS handoffs and preserved absolute targets
+- **Worker reservation checks** — let individual jobs enforce manual-only or bounded retries after worker loss
 - **BooleanHelper** — normalize boolean-like config, env, style, and valueless HTML attribute values
 - **ExperimentalFeatureHelper** — env-flag gating for internal or launch-deferred features
 - **CsvImportHelper** — CSV upload parsing with configurable options

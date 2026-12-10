@@ -15,6 +15,7 @@ use craft\console\Application as ConsoleApplication;
 use craft\events\RegisterTemplateRootsEvent;
 use craft\web\View;
 use lindemannrock\base\helpers\PluginHelper;
+use lindemannrock\base\queue\ReservationAwareJobInterface;
 use lindemannrock\base\twigextensions\ColorExtension;
 use lindemannrock\base\twigextensions\DateTimeExtension;
 use lindemannrock\base\twigextensions\ExportExtension;
@@ -24,6 +25,8 @@ use lindemannrock\base\twigextensions\PluginExtension;
 use lindemannrock\base\twigextensions\PluginThemeStyleExtension;
 use yii\base\Event;
 use yii\base\Module;
+use yii\queue\ExecEvent;
+use yii\queue\Queue;
 
 /**
  * Base Module
@@ -67,6 +70,20 @@ class Base extends Module
             // Initialize the module
             Craft::$app->getModule($moduleId);
         }
+
+        Event::on(Queue::class, Queue::EVENT_BEFORE_EXEC, static function(ExecEvent $event): void {
+            if ($event->error !== null || !$event->job instanceof ReservationAwareJobInterface) {
+                return;
+            }
+
+            try {
+                $event->job->beforeExecuteAttempt($event->attempt);
+            } catch (\Throwable $error) {
+                // Yii dispatches beforeExec outside its execute() try/catch.
+                // Setting error routes the rejection through the job's normal retry policy.
+                $event->error = $error;
+            }
+        });
 
         // Register template root for shared templates
         Event::on(

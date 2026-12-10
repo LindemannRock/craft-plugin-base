@@ -263,3 +263,7 @@ Put plugin-specific cleanup in `cleanupExternalState()` and handle independent r
 - [Installation](../get-started/installation.md) — setup and bootstrap instructions
 - [Configuration](../get-started/configuration.md) — config file reference
 - [Bootstrapping](../developers/bootstrapping.md) — detailed bootstrap flow
+
+## A job requires manual retry after its worker stopped
+
+An opted-in job can reject a later reservation before its body runs. Check the failed row’s error in Craft’s Queue Manager and inspect the operation for completed work or an admitted successor. Once it is safe to resume, retry the failed row to start a fresh attempt count. See [Worker reservation checks](../feature-tour/worker-reservations.md).
