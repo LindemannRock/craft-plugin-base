@@ -4,10 +4,10 @@
 
 | Requirement | Version |
 |-------------|---------|
-| [Craft CMS](https://craftcms.com/) | 5.12.3+ |
+| [Craft CMS](https://craftcms.com/) | 5.12.5+ |
 | [PHP](https://php.net/) | 8.2+ |
 
-Craft 5.12.3 is the minimum because it includes Twig 3.31.1 security fixes. Update older Craft installations before updating Base, and keep Craft on a current security patch release.
+Craft 5.12.5 is the minimum because it supports Illuminate 11, allowing Composer to resolve dependencies without the Carbon security-advisory conflicts encountered on Craft 5.12.3 and 5.12.4. Update older Craft installations before updating Base, and keep Craft on a current security patch release.
 
 ## Module Type
 
