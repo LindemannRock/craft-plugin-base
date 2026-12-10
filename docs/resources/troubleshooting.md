@@ -238,6 +238,14 @@ These methods generate the correct SQL for the current database driver.
 
 ---
 
+## A deferred queue job reports a proxy error
+
+If a long-delay wrapper fails while contacting the proxy, restore the connection and retry that wrapper in Craft’s Queue Manager. Base looks up the child ID it recorded before contacting the proxy. A retry can notify the broker about the existing child, even if the broker received the first notification. Starting a new schedule creates a separate request.
+
+See [Portable queue scheduler](../feature-tour/portable-queue-scheduler.md#retrying-a-deferred-handoff) for the recovery behavior.
+
+---
+
 ## Integration Test Cleanup Fails
 
 **Symptom:** PHPUnit reports an error during teardown. In older Base versions, later tests may also inherit a stubbed component or acting user, and tracked fixtures may remain.

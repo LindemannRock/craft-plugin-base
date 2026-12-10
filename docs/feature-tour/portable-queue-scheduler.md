@@ -46,6 +46,12 @@ Each deferred handoff carries the original target timestamp. It recomputes the r
 
 The scheduler requires `craft\queue\Queue`. Passing another Yii queue implementation throws a runtime exception. Driver selection is capability-based: no Craft Cloud package or environment-name detection is used.
 
+## Retrying a deferred handoff
+
+Each wrapper records its child’s queue ID in the same database transaction that creates the child. Once that transaction commits, Base sends the proxy a notification for that ID. If the broker response is lost, retry the failed wrapper in Craft. It can send another notification for the same waiting child. A completed or cancelled child stays gone. This recovery applies to children admitted by the updated scheduler. Earlier versions did not record the child ID.
+
+Separate saves can still schedule the same URL. Give each save its own identity token when both should run. The handoff protects child admission. A consumer that performs an external action still needs its own recovery policy if its worker stops before acknowledging that action.
+
 ## Recurring ownership and cancellation
 
 `RecurringQueueHelper::ensurePending()` uses the portable scheduler automatically. Its identity tokens allow the helper to recognize both the final consumer row and Base-owned handoffs.

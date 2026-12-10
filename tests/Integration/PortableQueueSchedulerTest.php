@@ -14,6 +14,7 @@ use Craft;
 use craft\db\Query;
 use craft\helpers\DateTimeHelper;
 use craft\queue\BaseJob;
+use craft\queue\jobs\Proxy;
 use craft\queue\Queue;
 use lindemannrock\base\helpers\RecurringQueueHelper;
 use lindemannrock\base\helpers\RecurringQueueResult;
@@ -21,6 +22,7 @@ use lindemannrock\base\queue\DeferredQueueJob;
 use lindemannrock\base\queue\PortableQueueScheduler;
 use lindemannrock\base\testing\IntegrationTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
+use yii\queue\PushEvent;
 use yii\queue\sqs\Queue as SqsQueue;
 
 /**
@@ -356,6 +358,233 @@ final class PortableQueueSchedulerTest extends IntegrationTestCase
         $this->markExecuting($queue, null);
     }
 
+    public function testRedeliveredWrapperCannotRunACompletedChildAgain(): void
+    {
+        $queue = $this->installTestQueue(true);
+        self::assertInstanceOf(InterruptiblePortableQueue::class, $queue);
+        // Craft timestamps reservations with wall time, even when its scheduling clock is paused.
+        $start = time() - 900;
+        $this->pauseAt($start);
+        $wrapperId = PortableQueueScheduler::push(
+            job: new PortableQueueTestJob(['payload' => 'https://portable.invalid/entry']),
+            delay: 901,
+            identityTokens: $this->identityTokens(),
+            mutexName: self::MUTEX_NAME,
+            ttr: 1_800,
+            queue: $queue,
+        );
+        self::assertNotNull($wrapperId);
+        $queue->loseAcknowledgementFor = $wrapperId;
+        $this->pauseAt($start + 900);
+        self::assertTrue($queue->executeJob($wrapperId));
+
+        $childId = $this->ownedQueueQuery()->select('id')->andWhere(['<>', 'id', $wrapperId])->scalar();
+        self::assertIsNumeric($childId);
+        $this->pauseAt($start + 901);
+        self::assertTrue($queue->executeJob((string) $childId));
+        self::assertSame(1, PortableQueueTestJob::$executions);
+
+        $this->pauseAt(time() + 1_801);
+        self::assertTrue($queue->executeJob($wrapperId));
+        foreach ($this->ownedQueueQuery()->select('id')->column() as $id) {
+            self::assertTrue($queue->executeJob((string) $id));
+        }
+
+        self::assertSame(1, PortableQueueTestJob::$executions);
+        self::assertSame([900, 1], $this->proxyDelays());
+    }
+
+    public function testDuplicateProxyDeliveryCannotReserveAnActiveChild(): void
+    {
+        $queue = $this->installTestQueue(true);
+        $id = $queue->push(new PortableQueueTestJob());
+        self::assertNotNull($id);
+        self::assertNotNull($this->proxyQueue);
+        $this->deliverOverlappingNotifications($queue, $id, $this->proxyQueue->messages[0], $this->proxyQueue->messages[0]);
+    }
+
+    #[DataProvider('lostResponseProvider')]
+    public function testWrapperRetryNotifiesTheSameCommittedChild(bool $accepted): void
+    {
+        $queue = $this->installTestQueue(true);
+        $start = time() - 900;
+        $this->pauseAt($start);
+        $id = $this->ensureRecurring(901, 'ambiguous')->jobId;
+        self::assertNotNull($id);
+        $this->pauseAt($start + 900);
+        $proxy = $this->proxyQueue;
+        self::assertNotNull($proxy);
+        $proxy->failPushes = !$accepted;
+        $proxy->loseResponse = $accepted;
+        $proxy->on(SqsQueue::EVENT_BEFORE_PUSH, function(PushEvent $event) use ($queue, $id): void {
+            self::assertNull($queue->db->getTransaction());
+            $notice = $event->job;
+            self::assertInstanceOf(Proxy::class, $notice);
+            if ($notice->jobId !== $id) {
+                $parent = $this->ownedQueueQuery()->andWhere(['id' => $id])->one();
+                self::assertIsArray($parent);
+                $wrapper = $this->unserializeJob($parent);
+                self::assertInstanceOf(DeferredQueueJob::class, $wrapper);
+                self::assertSame($notice->jobId, $wrapper->childId);
+            }
+        });
+
+        self::assertTrue($queue->executeJob($id));
+        self::assertTrue($queue->isFailed($id));
+        self::assertSame(2, $this->countOwnedQueueRows());
+        $childId = (string)$this->ownedQueueQuery()->select('id')->andWhere(['<>', 'id', $id])->scalar();
+        self::assertCount($accepted ? 2 : 1, $proxy->messages);
+
+        $proxy->failPushes = false;
+        $proxy->loseResponse = false;
+        $queue->retry($id);
+        self::assertTrue($queue->executeJob($id));
+        self::assertSame($childId, (string)$this->fetchOnlyOwnedRow()['id']);
+        $messages = array_values(array_filter($proxy->messages, static fn(Proxy $notice) => $notice->jobId === $childId));
+        self::assertCount($accepted ? 2 : 1, $messages);
+
+        $this->pauseAt($start + 901);
+        if ($accepted) {
+            $this->deliverOverlappingNotifications($queue, $childId, $messages[0], $messages[1]);
+        } else {
+            $messages[0]->execute($proxy);
+            self::assertSame(1, PortableQueueTestJob::$executions);
+            self::assertSame(0, $this->countOwnedQueueRows());
+        }
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function lostResponseProvider(): iterable
+    {
+        yield 'first notification never arrived' => [false];
+        yield 'broker accepted first notification' => [true];
+    }
+
+    public function testChildInsertRollsBackWhenAdmissionIsInterrupted(): void
+    {
+        $queue = $this->installTestQueue(true);
+        $start = time() - 900;
+        $this->pauseAt($start);
+        $id = $this->ensureRecurring(901, 'admission')->jobId;
+        self::assertNotNull($id);
+        $this->pauseAt($start + 900);
+        $interrupt = static function(): void {
+            throw new \RuntimeException('Interrupted after child insertion.');
+        };
+        $queue->on(Queue::EVENT_AFTER_PUSH, $interrupt);
+        self::assertTrue($queue->executeJob($id));
+        self::assertTrue($queue->isFailed($id));
+        $wrapper = $this->unserializeJob($this->fetchOnlyOwnedRow());
+        self::assertInstanceOf(DeferredQueueJob::class, $wrapper);
+        self::assertNull($wrapper->childId);
+        self::assertSame([900], $this->proxyDelays());
+
+        $queue->off(Queue::EVENT_AFTER_PUSH, $interrupt);
+        $queue->retry($id);
+        self::assertTrue($queue->executeJob($id));
+        self::assertInstanceOf(PortableQueueTestJob::class, $this->unserializeJob($this->fetchOnlyOwnedRow()));
+        self::assertSame([900, 900, 1], $this->proxyDelays());
+    }
+
+    #[DataProvider('removedChildProvider')]
+    public function testRemovedChildIsNotRecreatedAfterAnAmbiguousResponse(bool $completed): void
+    {
+        $queue = $this->installTestQueue(true);
+        $start = time() - 900;
+        $this->pauseAt($start);
+        $id = $this->ensureRecurring(901, 'cancel-child')->jobId;
+        self::assertNotNull($id);
+        self::assertNotNull($this->proxyQueue);
+        $this->proxyQueue->loseResponse = true;
+        $this->pauseAt($start + 900);
+        self::assertTrue($queue->executeJob($id));
+        $message = $this->proxyQueue->messages[1];
+        $this->pauseAt($start + 901);
+        if ($completed) {
+            $message->execute($this->proxyQueue);
+        } else {
+            $queue->release($message->jobId);
+        }
+        $this->proxyQueue->loseResponse = false;
+        $queue->retry($id);
+        self::assertTrue($queue->executeJob($id));
+        $this->pauseAt($start + 901);
+        $message->execute($this->proxyQueue);
+        self::assertSame($completed ? 1 : 0, PortableQueueTestJob::$executions);
+        self::assertSame(0, $this->countOwnedQueueRows());
+        self::assertSame([900, 1, 900], $this->proxyDelays());
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function removedChildProvider(): iterable
+    {
+        yield 'cancelled' => [false];
+        yield 'completed before wrapper retry' => [true];
+    }
+
+    public function testSeparateSavesOfTheSamePayloadEachRunTheirChild(): void
+    {
+        $queue = $this->installTestQueue(true);
+        $start = time() - 900;
+        $this->pauseAt($start);
+        $ids = [];
+        foreach (['first-save', 'second-save'] as $save) {
+            $id = PortableQueueScheduler::push(
+                job: new PortableQueueTestJob(['payload' => 'https://portable.invalid/entry', 'ownerToken' => self::OWNER_TOKEN . $save]),
+                delay: 901,
+                identityTokens: [self::OWNER_TOKEN . $save],
+                mutexName: self::MUTEX_NAME,
+                queue: $queue,
+            );
+            self::assertNotNull($id);
+            $ids[] = $id;
+        }
+        $this->pauseAt($start + 900);
+        foreach ($ids as $id) {
+            self::assertTrue($queue->executeJob($id));
+        }
+        self::assertSame(2, $this->countOwnedQueueRows());
+        $this->pauseAt($start + 901);
+        foreach ($this->ownedQueueQuery()->select('id')->column() as $childId) {
+            self::assertTrue($queue->executeJob((string)$childId));
+        }
+        self::assertSame(2, PortableQueueTestJob::$executions);
+    }
+
+    private function deliverOverlappingNotifications(Queue $queue, string $childId, Proxy $first, Proxy $duplicate): void
+    {
+        self::assertSame($childId, $first->jobId);
+        self::assertSame($childId, $duplicate->jobId);
+        $otherDb = clone $queue->db;
+        $otherWorker = new Queue(['db' => $otherDb, 'channel' => 'queue', 'mutex' => $queue->mutex]);
+        $duplicateReservations = 0;
+        $otherWorker->on(Queue::EVENT_BEFORE_EXEC, static function() use (&$duplicateReservations): void {
+            ++$duplicateReservations;
+        });
+        $overlapObserved = false;
+        $queue->on(Queue::EVENT_BEFORE_EXEC, function() use ($queue, $childId, $duplicate, $otherWorker, &$overlapObserved): void {
+            // A second worker connection receives the duplicate before the first executes its child.
+            self::assertSame(Queue::STATUS_RESERVED, $otherWorker->status($childId));
+            Craft::$app->set('queue', $otherWorker);
+            try {
+                $duplicate->execute($this->proxyQueue);
+                $overlapObserved = true;
+            } finally {
+                Craft::$app->set('queue', $queue);
+            }
+        });
+        try {
+            $first->execute($this->proxyQueue);
+            $duplicate->execute($this->proxyQueue);
+        } finally {
+            $otherDb->close();
+        }
+        self::assertTrue($overlapObserved);
+        self::assertSame(0, $duplicateReservations);
+        self::assertSame(1, PortableQueueTestJob::$executions);
+        self::assertSame(0, $this->countOwnedQueueRows());
+    }
+
     public function testProxyFailurePropagatesAndLeavesInspectableDatabaseRow(): void
     {
         $queue = $this->installTestQueue(true);
@@ -440,7 +669,7 @@ final class PortableQueueSchedulerTest extends IntegrationTestCase
         }
 
         $this->proxyQueue = $bounded ? new RecordingSqsQueue() : null;
-        $queue = new Queue([
+        $queue = new InterruptiblePortableQueue([
             'db' => Craft::$app->getDb(),
             'mutex' => Craft::$app->getMutex(),
             'proxyQueue' => $this->proxyQueue,
@@ -560,6 +789,24 @@ final class PortableQueueSchedulerTest extends IntegrationTestCase
 }
 
 /**
+ * Simulates worker loss at the acknowledgement boundary after a successful execution.
+ */
+final class InterruptiblePortableQueue extends Queue
+{
+    public ?string $loseAcknowledgementFor = null;
+
+    public function release(string $id): void
+    {
+        if ($id === $this->loseAcknowledgementFor) {
+            $this->loseAcknowledgementFor = null;
+            return;
+        }
+
+        parent::release($id);
+    }
+}
+
+/**
  * Records proxy pushes without contacting AWS.
  */
 final class RecordingSqsQueue extends SqsQueue
@@ -569,7 +816,11 @@ final class RecordingSqsQueue extends SqsQueue
      */
     public array $pushes = [];
 
+    /** @var list<Proxy> */
+    public array $messages = [];
+
     public bool $failPushes = false;
+    public bool $loseResponse = false;
 
     protected function pushMessage($message, $ttr, $delay, $priority): string
     {
@@ -577,11 +828,20 @@ final class RecordingSqsQueue extends SqsQueue
             throw new \RuntimeException('Portable queue test proxy failure.');
         }
 
+        $proxy = $this->serializer->unserialize($message);
+        if (!$proxy instanceof Proxy) {
+            throw new \UnexpectedValueException('Expected a Craft proxy message.');
+        }
+        $this->messages[] = $proxy;
         $this->pushes[] = [
             'delay' => (int) $delay,
             'priority' => $priority,
             'ttr' => (int) $ttr,
         ];
+
+        if ($this->loseResponse) {
+            throw new \RuntimeException('Lost response after broker acceptance.');
+        }
 
         return 'portable-proxy-' . count($this->pushes);
     }

@@ -40,6 +40,18 @@ final class DeferredQueueJob extends BaseJob
 
     public string $chainId;
 
+    /**
+     * @internal
+     * @since 5.41.0
+     */
+    public ?string $childId = null;
+
+    /**
+     * @internal
+     * @since 5.41.0
+     */
+    public bool $proxyNotified = false;
+
     public function execute($queue): void
     {
         if (!$queue instanceof Queue) {

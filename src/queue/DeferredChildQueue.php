@@ -1,0 +1,42 @@
+<?php
+/**
+ * LindemannRock Base Module for Craft CMS 5.x
+ *
+ * @link      https://lindemannrock.com
+ * @copyright Copyright (c) 2026 LindemannRock
+ */
+
+declare(strict_types=1);
+
+namespace lindemannrock\base\queue;
+
+use craft\queue\Queue;
+use yii\base\Event;
+
+/**
+ * Writes a deferred child to the configured Craft queue without sending a proxy notification.
+ *
+ * @internal
+ * @since 5.41.0
+ */
+final class DeferredChildQueue extends Queue
+{
+    public function __construct(private readonly Queue $destination, string $componentId)
+    {
+        parent::__construct([
+            'channel' => $destination->channel ?? $componentId,
+            'db' => $destination->db,
+            'tableName' => $destination->tableName,
+            'mutex' => $destination->mutex,
+            'serializer' => $destination->serializer,
+            'strictJobType' => $destination->strictJobType,
+            'ttr' => $destination->ttr,
+        ]);
+    }
+
+    public function trigger($name, ?Event $event = null): void
+    {
+        // Preserve push listeners on the application's queue, including admission vetoes.
+        $this->destination->trigger($name, $event);
+    }
+}

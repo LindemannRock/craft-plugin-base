@@ -14,6 +14,7 @@ use Craft;
 use craft\db\Query;
 use craft\helpers\DateTimeHelper;
 use craft\helpers\Queue as QueueHelper;
+use craft\queue\jobs\Proxy;
 use craft\queue\Queue;
 use yii\queue\JobInterface;
 use yii\queue\sqs\Queue as SqsQueue;
@@ -90,6 +91,7 @@ final class PortableQueueScheduler
             ttr: $ttr,
             queue: $queue,
             chainId: bin2hex(random_bytes(16)),
+            delayLimit: self::delayLimit($queue),
         );
     }
 
@@ -107,28 +109,90 @@ final class PortableQueueScheduler
 
         try {
             $currentJobId = $queue->getJobId();
-            if (!self::currentHandoffExists($currentJobId, $handoff->chainId)) {
+            // Another delivery can have advanced this wrapper since Craft reserved its payload.
+            $payload = $queue->db->usePrimary(fn() => (new Query())
+                ->select('job')->from($queue->tableName)->where(['id' => $currentJobId])->scalar($queue->db));
+            if (!is_string($payload)) {
+                return;
+            }
+            $stored = $queue->serializer->unserialize($payload);
+            if (!$stored instanceof DeferredQueueJob || $stored->chainId !== $handoff->chainId || $stored->proxyNotified) {
                 return;
             }
 
-            if (self::pendingIdentityExists($handoff->identityTokens)) {
-                return;
+            $componentId = array_search($queue, Craft::$app->getComponents(false), true);
+            if (!is_string($componentId)) {
+                throw new \RuntimeException('Portable deferred queue jobs require a registered Craft queue.');
+            }
+            if ($queue->db->getTransaction() !== null) {
+                throw new \RuntimeException('Deferred queue admission requires an independent database transaction.');
             }
 
-            self::pushAtInternal(
-                job: $handoff->job,
-                targetTimestamp: $handoff->targetTimestamp,
-                identityTokens: $handoff->identityTokens,
-                mutexName: $handoff->mutexName,
-                mutexTimeout: $handoff->mutexTimeout,
-                priority: $handoff->priority,
-                ttr: $handoff->ttr,
-                queue: $queue,
-                chainId: $handoff->chainId,
-            );
+            if ($stored->childId === null) {
+                if (self::pendingIdentityExists($stored->identityTokens, $queue)) {
+                    return;
+                }
+
+                self::admitChild($queue, $stored, $currentJobId, $componentId);
+            }
+
+            self::notifyChild($queue, $stored, $currentJobId, $componentId);
         } finally {
             $mutex->release($handoff->mutexName);
         }
+    }
+
+    private static function admitChild(Queue $queue, DeferredQueueJob $stored, string $currentJobId, string $componentId): void
+    {
+        $queue->db->transaction(function() use ($queue, $stored, $currentJobId, $componentId): void {
+            // Use Craft's native DB enqueue, without publishing an uncommitted ID.
+            $writer = new DeferredChildQueue($queue, $componentId);
+            $stored->childId = self::pushAtInternal(
+                job: $stored->job,
+                targetTimestamp: $stored->targetTimestamp,
+                identityTokens: $stored->identityTokens,
+                mutexName: $stored->mutexName,
+                mutexTimeout: $stored->mutexTimeout,
+                priority: $stored->priority,
+                ttr: $stored->ttr,
+                queue: $writer,
+                chainId: $stored->chainId,
+                delayLimit: self::delayLimit($queue),
+            );
+            if ($stored->childId === null) {
+                throw new \RuntimeException('Deferred child admission was declined.');
+            }
+            self::saveHandoff($queue, $currentJobId, $stored);
+        });
+    }
+
+    private static function notifyChild(Queue $queue, DeferredQueueJob $stored, string $currentJobId, string $componentId): void
+    {
+        if ($queue->proxyQueue === null) {
+            return;
+        }
+        $child = $queue->db->usePrimary(fn() => (new Query())->from($queue->tableName)
+            ->select(['delay', 'timePushed', 'ttr', 'priority'])
+            ->where(['id' => $stored->childId, 'fail' => false, 'timeUpdated' => null])->one($queue->db));
+        if ($child === null) {
+            return;
+        }
+        $delay = max(0, (int)$child['timePushed'] + (int)$child['delay'] - DateTimeHelper::currentTimeStamp());
+        $proxy = new Proxy(['queue' => $componentId, 'jobId' => $stored->childId]);
+        // Craft stores its default of 1024 even when no proxy priority was requested.
+        $priority = (int)$child['priority'];
+        $notificationId = QueueHelper::push(
+            $proxy,
+            $stored->priority === null && $priority === 1024 ? null : $priority,
+            $delay,
+            (int)$child['ttr'],
+            $queue->proxyQueue,
+        );
+        if ($notificationId === null) {
+            throw new \RuntimeException('Deferred child proxy notification was declined.');
+        }
+        $stored->proxyNotified = true;
+        self::saveHandoff($queue, $currentJobId, $stored);
     }
 
     /**
@@ -144,9 +208,9 @@ final class PortableQueueScheduler
         ?int $ttr,
         Queue $queue,
         string $chainId,
+        ?int $delayLimit,
     ): ?string {
         $remainingDelay = max(0, $targetTimestamp - DateTimeHelper::currentTimeStamp());
-        $delayLimit = self::delayLimit($queue);
 
         if ($delayLimit === null || $remainingDelay <= $delayLimit) {
             return QueueHelper::push($job, $priority, $remainingDelay, $ttr, $queue);
@@ -171,30 +235,30 @@ final class PortableQueueScheduler
         return $queue->proxyQueue instanceof SqsQueue ? self::SQS_MAX_DELAY : null;
     }
 
-    private static function currentHandoffExists(string $jobId, string $chainId): bool
+    private static function saveHandoff(Queue $queue, string $id, DeferredQueueJob $handoff): void
     {
-        return (new Query())
-            ->from('{{%queue}}')
-            ->where(['id' => $jobId])
-            ->andWhere(['like', 'job', self::jobClassToken(DeferredQueueJob::class)])
-            ->andWhere(['like', 'job', $chainId])
-            ->exists();
+        $updated = $queue->db->createCommand()->update($queue->tableName, [
+            'job' => $queue->serializer->serialize($handoff),
+        ], ['id' => $id])->execute();
+        if ($updated !== 1) {
+            throw new \RuntimeException('The deferred queue wrapper disappeared during handoff.');
+        }
     }
 
     /**
      * @param list<string> $identityTokens
      */
-    private static function pendingIdentityExists(array $identityTokens): bool
+    private static function pendingIdentityExists(array $identityTokens, Queue $queue): bool
     {
         $query = (new Query())
-            ->from('{{%queue}}')
+            ->from($queue->tableName)
             ->where(['fail' => false, 'timeUpdated' => null]);
 
         foreach ($identityTokens as $token) {
             $query->andWhere(['like', 'job', $token]);
         }
 
-        return $query->exists();
+        return $queue->db->usePrimary(fn() => $query->exists($queue->db));
     }
 
     /**
@@ -219,15 +283,5 @@ final class PortableQueueScheduler
         if ($mutexTimeout < 0) {
             throw new \InvalidArgumentException('Portable queue mutex timeout must be zero or greater.');
         }
-    }
-
-    /**
-     * @param class-string $jobClass
-     */
-    private static function jobClassToken(string $jobClass): string
-    {
-        $parts = explode('\\', $jobClass);
-
-        return end($parts) ?: $jobClass;
     }
 }
