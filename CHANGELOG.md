@@ -1,5 +1,23 @@
 # Changelog
 
+## [5.41.0](https://github.com/LindemannRock/craft-plugin-base/compare/v5.40.0...v5.41.0) (2026-12-10)
+
+
+### Added
+
+* **queue:** check opted-in jobs before worker execution ([a2d0f4e](https://github.com/LindemannRock/craft-plugin-base/commit/a2d0f4e9c0d5ef82d86ff285ed815e14f10df0db))
+
+
+### Fixed
+
+* **deps:** require Craft CMS 5.12.5 ([59eda2c](https://github.com/LindemannRock/craft-plugin-base/commit/59eda2c1f03987fb8273489cd10d4065fa8b4522))
+* **queue:** prevent duplicate child jobs on deferred handoff retries ([cc662b9](https://github.com/LindemannRock/craft-plugin-base/commit/cc662b98f11f4ad55cf28b6422b9b890fc4735eb))
+
+
+### Documentation
+
+* **queue:** prepare 5.41.0 documentation ([afc0f01](https://github.com/LindemannRock/craft-plugin-base/commit/afc0f01aeaa99a174542233f1f1de4d42619a07e))
+
 ## [5.40.0](https://github.com/LindemannRock/craft-plugin-base/compare/v5.39.0...v5.40.0) - 2026-11-27
 
 
