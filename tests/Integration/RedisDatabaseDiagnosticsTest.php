@@ -616,9 +616,10 @@ final class RecordingRedisConnection extends Connection
     }
 
     /**
+     * @param string $name
      * @param array<int, mixed> $params
      */
-    public function executeCommand(string $name, array $params = []): mixed
+    public function executeCommand($name, $params = []): mixed
     {
         $command = strtoupper($name);
         $this->commands[] = [$command, $params];
