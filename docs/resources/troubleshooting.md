@@ -4,11 +4,11 @@ Common issues when using the base module and how to resolve them.
 
 ## Composer Blocks an Update on Older Craft Versions
 
-**Symptom:** Composer reports that Base requires Craft 5.12.5 or newer, or rejects an older Craft version because of dependency security advisories.
+**Symptom:** Composer reports that Base requires Craft 5.12.6 or newer, or rejects an older Craft version because of dependency security advisories.
 
-**Cause:** Craft 5.12.3 and 5.12.4 require Illuminate Support `^10.49`, which depends on Carbon `^2.67`. Composer security checks can block that dependency chain. Craft 5.12.5 also supports Illuminate 11, allowing a secure dependency resolution. Earlier Craft releases can also encounter Twig security-advisory conflicts.
+**Cause:** Craft 5.12.6 fixes critical and other security vulnerabilities in Craft itself. Craft 5.12.3 and 5.12.4 also require Illuminate Support `^10.49`, which depends on Carbon `^2.67`. Composer security checks can block that dependency chain. Craft 5.12.5 and later support Illuminate 11. Earlier Craft releases can also encounter Twig security-advisory conflicts.
 
-**Fix:** Update Craft to a current patched Craft 5 release, at least 5.12.5, as part of the Base update. If Composer still reports a conflict, check the site's root Craft constraint and other plugins' requirements. Keep Composer's security advisory blocking enabled. See [Requirements](../get-started/requirements.md).
+**Fix:** Update Craft to a current patched Craft 5 release, at least 5.12.6, as part of the Base update. If Composer still reports a conflict, check the site's root Craft constraint and other plugins' requirements. Keep Composer's security advisory blocking enabled. See [Requirements](../get-started/requirements.md).
 
 ---
 

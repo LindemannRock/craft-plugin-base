@@ -4,10 +4,10 @@
 
 | Requirement | Version |
 |-------------|---------|
-| [Craft CMS](https://craftcms.com/) | 5.12.5+ |
+| [Craft CMS](https://craftcms.com/) | 5.12.6+ |
 | [PHP](https://php.net/) | 8.2+ |
 
-Craft 5.12.5 is the minimum because it supports Illuminate 11, allowing Composer to resolve dependencies without the Carbon security-advisory conflicts encountered on Craft 5.12.3 and 5.12.4. Update older Craft installations before updating Base, and keep Craft on a current security patch release.
+Craft 5.12.6 is the minimum because it fixes critical and other security vulnerabilities. It also retains Illuminate 11 support, which resolves the Carbon security-advisory conflicts encountered on Craft 5.12.3 and 5.12.4. Update older Craft installations before updating Base, and keep Craft on a current security patch release.
 
 ## Module Type
 

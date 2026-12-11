@@ -31,7 +31,7 @@
     "require": {
         "php": "^8.2",
         "bacon/bacon-qr-code": "^3.0",
-        "craftcms/cms": "^5.12.5",
+        "craftcms/cms": "^5.12.6",
         "matomo/device-detector": "^6.5",
         "phpoffice/phpspreadsheet": "^3.0 || ^5.0",
         "yiisoft/yii2-redis": "^2.0"
