@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.41.1](https://github.com/LindemannRock/craft-plugin-base/compare/v5.41.0...v5.41.1) - 2026-12-11
+
+
+### Fixed
+
+* **deps:** require Craft CMS 5.12.6 ([875e9a5](https://github.com/LindemannRock/craft-plugin-base/commit/875e9a51e59fab8480a10be4c2aca843f0742fca))
+
 ## [5.41.0](https://github.com/LindemannRock/craft-plugin-base/compare/v5.40.0...v5.41.0) - 2026-12-10
 
 
