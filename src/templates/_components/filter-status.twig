@@ -6,6 +6,7 @@
  #
  # Parameters:
  # - filter: {
+ #     local: false, // For grouped in-page filtering, set true and give each group a unique inputId.
  #     param: 'status',
  #     current: 'all',
  #     label: 'All',
@@ -36,6 +37,11 @@
 
 {% do view.registerAssetBundle('lindemannrock\\base\\web\\assets\\components\\ComponentsAsset') %}
 
+{% set local = (filter.local ?? false) and (filter.groups ?? []) is not empty %}
+{% set active = [] %}
+{% if local %}
+    {% set triggerId = (filter.groups|first).inputId ~ '-trigger' %}
+{% endif %}
 {% set neutralColor = lrNeutralColor() %}
 {% set pageUrl = pageUrl ?? '' %}
 
@@ -53,7 +59,9 @@
     {% for group in filter.groups %}
         {% set groupCurrent = group.current ?? filter.current %}
         {% for option in group.options %}
-            {% if option.value == groupCurrent %}
+            {% if local and option.value is same as(groupCurrent) and option.value is not same as(group.resetValue ?? '') %}
+                {% set active = active|merge([{option: option, colorSet: group.colorSet ?? filter.colorSet ?? null}]) %}
+            {% elseif not local and option.value == groupCurrent %}
                 {# Only use first group's selection for button display #}
                 {% if not currentOption %}
                     {% set currentOption = option %}
@@ -79,14 +87,30 @@
 {% endif %}
 
 <div class="btngroup">
-    <button type="button" class="btn menubtn statusmenubtn">
-        <span class="status {{ buttonStatusClass }}"{% if buttonStatusColor %} style="background: {{ buttonStatusColor }};"{% endif %}></span>
-        {{ currentOption.label ?? filter.label ?? 'All'|t('lindemannrock-base') }}
+    {% if local %}
+        {% for group in filter.groups %}
+            <input type="hidden" id="{{ group.inputId }}" value="{{ group.current ?? filter.current }}">
+        {% endfor %}
+    {% endif %}
+    <button type="button" class="btn menubtn statusmenubtn"{% if local %} data-lr-local-filter="{{ filter.label }}" id="{{ triggerId }}"{% endif %}>
+        {% if local %}
+            {% for selected in active %}
+                {% include 'lindemannrock-base/_components/status-dot' with {
+                    colorSet: selected.colorSet, value: selected.option.colorKey ?? null, status: selected.option.status ?? null,
+                } only %}
+                {{ selected.option.label }}
+            {% else %}
+                <span class="status all"></span>{{ filter.label }}
+            {% endfor %}
+        {% else %}
+            <span class="status {{ buttonStatusClass }}"{% if buttonStatusColor %} style="background: {{ buttonStatusColor }};"{% endif %}></span>
+            {{ currentOption.label ?? filter.label ?? 'All'|t('lindemannrock-base') }}
+        {% endif %}
     </button>
     <div class="menu">
-        <ul>
+        <ul{% if local %} data-lr-filter-trigger="{{ triggerId }}"{% endif %}>
             {# Simple options list #}
-            {% if filter.options ?? false %}
+            {% if not local and (filter.options ?? false) %}
                 {% for option in filter.options %}
                     <li>
                         {% set optionParams = urlParams|merge({(filter.param): option.value, page: 1}) %}
@@ -129,29 +153,38 @@
 
                     {% for option in group.options %}
                         <li>
-                            {% set optionParams = urlParams|merge({(groupParam): option.value, page: 1}) %}
-                            {% if option.extraParams ?? false %}
-                                {% set optionParams = optionParams|merge(option.extraParams) %}
-                            {% endif %}
-                            {% set isSelected = groupCurrent == option.value %}
+                            {% if local %}
+                                <a class="{{ groupCurrent is same as(option.value) ? 'sel' : '' }}"
+                                   data-lr-filter-input="{{ group.inputId }}" data-value="{{ option.value }}"
+                                   {% if option.value is same as(group.resetValue ?? '') %}data-reset{% endif %}>
+                                    {% include 'lindemannrock-base/_components/status-dot' with {colorSet: groupColorSet, value: option.colorKey ?? null, status: option.status ?? null} only %}
+                                    <span>{{ option.label }}</span>
+                                </a>
+                            {% else %}
+                                {% set optionParams = urlParams|merge({(groupParam): option.value, page: 1}) %}
+                                {% if option.extraParams ?? false %}
+                                    {% set optionParams = optionParams|merge(option.extraParams) %}
+                                {% endif %}
+                                {% set isSelected = groupCurrent == option.value %}
 
-                            {# Resolve option color #}
-                            {% set optionStatusClass = '' %}
-                            {% set optionStatusColor = '' %}
-                            {% if option.statusColor ?? false %}
-                                {% set optionStatusColor = isSelected ? option.statusColor : neutralColor %}
-                            {% elseif (option.colorKey ?? false) and groupColorSet %}
-                                {% set optionStatusColor = lrFilterColor(groupColorSet, option.colorKey, isSelected ? option.colorKey : null) %}
-                            {% elseif option.status ?? false %}
-                                {% set optionStatusClass = option.status %}
-                            {% endif %}
+                                {# Resolve option color #}
+                                {% set optionStatusClass = '' %}
+                                {% set optionStatusColor = '' %}
+                                {% if option.statusColor ?? false %}
+                                    {% set optionStatusColor = isSelected ? option.statusColor : neutralColor %}
+                                {% elseif (option.colorKey ?? false) and groupColorSet %}
+                                    {% set optionStatusColor = lrFilterColor(groupColorSet, option.colorKey, isSelected ? option.colorKey : null) %}
+                                {% elseif option.status ?? false %}
+                                    {% set optionStatusClass = option.status %}
+                                {% endif %}
 
-                            <a class="{{ isSelected ? 'sel' : '' }}"
-                               href="{{ url(pageUrl, optionParams) }}">
-                                <span class="status {{ optionStatusClass }}"{% if optionStatusColor %} style="background: {{ optionStatusColor }};"{% endif %}></span>
-                                {{ option.label }}
-                                {% if option.count is defined %}({{ option.count|number_format }}){% endif %}
-                            </a>
+                                <a class="{{ isSelected ? 'sel' : '' }}"
+                                   href="{{ url(pageUrl, optionParams) }}">
+                                    <span class="status {{ optionStatusClass }}"{% if optionStatusColor %} style="background: {{ optionStatusColor }};"{% endif %}></span>
+                                    {{ option.label }}
+                                    {% if option.count is defined %}({{ option.count|number_format }}){% endif %}
+                                </a>
+                            {% endif %}
                         </li>
                     {% endfor %}
                 {% endfor %}

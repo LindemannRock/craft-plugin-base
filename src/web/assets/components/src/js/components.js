@@ -600,3 +600,37 @@
         true,
     );
 })();
+
+// Craft can move the open menu under body. Keep each group connected to its
+// own unnamed field so filtering never submits the surrounding editor form.
+(() => {
+    document.addEventListener('click', (event) => {
+        const choice = event.target.closest?.('[data-lr-filter-input]');
+        const list = choice?.closest('[data-lr-filter-trigger]');
+        if (!list) return;
+
+        const button = document.getElementById(list.dataset.lrFilterTrigger);
+        const field = document.getElementById(choice.dataset.lrFilterInput);
+        if (!button || !field) return;
+
+        const active = [];
+        const options = list.querySelectorAll('[data-lr-filter-input]');
+        for (const option of options) {
+            if (option.dataset.lrFilterInput === field.id) {
+                option.classList.toggle('sel', option === choice);
+            }
+            if (option.classList.contains('sel') && !option.hasAttribute('data-reset')) active.push(option);
+        }
+        button.replaceChildren();
+        if (!active.length) {
+            const dot = document.createElement('span');
+            dot.className = 'status all';
+            button.append(dot, button.dataset.lrLocalFilter);
+        }
+        for (const option of active) {
+            button.append(option.querySelector('.status').cloneNode(true), ' ' + option.textContent.trim());
+        }
+        field.value = choice.dataset.value;
+        field.dispatchEvent(new Event('change', {bubbles: true}));
+    }, true);
+})();

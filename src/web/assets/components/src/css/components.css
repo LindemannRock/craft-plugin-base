@@ -1388,6 +1388,21 @@ a.lr-unified-card-link:active {
     align-items: center;
 }
 
+/* Unselected choices retain the same neutral dot across all palette sets. */
+[data-lr-filter-trigger] a:not(.sel) .status {
+    background: var(--gray-400);
+    border-color: transparent;
+    box-shadow: none;
+}
+
+[data-lr-filter-trigger] a.sel .status.disabled {
+    --outline-color: var(--gray-500);
+}
+
+[data-lr-local-filter] .status:not(:first-child) {
+    margin-inline-start: var(--s);
+}
+
 /* Menu header */
 .lr-menu-header {
     font-size: 11px;

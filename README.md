@@ -9,6 +9,8 @@ Common utilities and building blocks for LindemannRock Craft CMS plugins.
 
 ## Features
 
+- **Local status filters** — combine filter groups without reloading an editor or submitting its unsaved changes (Base 5.42.0+)
+
 - Browser-side unique identifiers for unsaved collections, with numeric suffixes and optional length limits (Base 5.40.0+)
 
 - **Edition Support** — standardized Standard/Pro edition support for the Plugin Store

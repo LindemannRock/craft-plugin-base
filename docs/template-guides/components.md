@@ -703,6 +703,26 @@ Options can include a `count` property to show totals: `{value: 'sent', label: '
 
 Grouped options can include `extraParams` to merge additional URL parameters for that specific option: `{value: 'config', label: 'Config', colorKey: 'config', extraParams: {type: 'system'}}`.
 
+#### Filter an editor in place
+
+From Base 5.42.0, use `local: true` on a grouped status filter when leaving the page would interrupt editing. The default URL filters on listing pages keep working as before.
+
+Give each group a unique `inputId`, a string `current` value and an option that clears the group. Use an empty string for that option or set `resetValue` to match it. The button shows each active choice in group order. When every group is clear, it shows `filter.label`.
+
+```twig
+{% include 'lindemannrock-base/_components/filter-status' with {
+    filter: {
+        local: true, label: allLabel, param: 'status', current: '',
+        groups: [
+            {header: statusLabel, inputId: 'item-status', colorSet: 'status', options: statusOptions},
+            {header: typeLabel, inputId: 'item-type', colorSet: 'itemType', options: typeOptions},
+        ],
+    },
+} only %}
+```
+
+Use the same translated option labels and palette keys as in the grouped example. For a local choice, use a Craft `status` class or a `colorKey` from the group’s color set. Each group writes to its own unnamed hidden input and fires a bubbling `change` event. Listen for that event in your asset bundle and filter the editor’s current data. The inputs stay out of the editor’s save request.
+
 ### Dropdown Filter
 
 Plain dropdown without status indicators.

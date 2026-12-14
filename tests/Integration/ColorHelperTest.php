@@ -165,6 +165,52 @@ final class ColorHelperTest extends IntegrationTestCase
         self::assertMatchesRegularExpression('/<a class="sel"[^>]*>.*Error.*<\/a>/s', $html);
     }
 
+    public function testGroupedStatusFilterOnlyUsesLocalControlsWhenRequested(): void
+    {
+        $filter = [
+            'param' => 'status',
+            'current' => 'enabled',
+            'label' => 'All',
+            'groups' => [
+                [
+                    'inputId' => 'test-status',
+                    'colorSet' => 'status',
+                    'options' => [
+                        ['value' => '', 'label' => 'All', 'status' => 'all'],
+                        ['value' => 'enabled', 'label' => 'Enabled', 'colorKey' => 'enabled'],
+                    ],
+                ],
+                [
+                    'inputId' => 'test-type',
+                    'param' => 'type',
+                    'current' => 'scheduled',
+                    'colorSet' => 'triggerType',
+                    'options' => [
+                        ['value' => '', 'label' => 'All Types', 'status' => 'all'],
+                        ['value' => 'scheduled', 'label' => 'Scheduled', 'colorKey' => 'scheduled'],
+                    ],
+                ],
+            ],
+        ];
+        $links = $this->renderComponent('filter-status', [
+            'filter' => $filter,
+            'urlParams' => ['status' => 'enabled', 'type' => 'scheduled'],
+            'pageUrl' => '/items',
+        ]);
+        self::assertStringNotContainsString('data-lr-local-filter', $links);
+        self::assertSame(4, substr_count($links, 'href='));
+        self::assertStringContainsString('type=scheduled', $links);
+
+        $filter['local'] = true;
+        $local = $this->renderComponent('filter-status', ['filter' => $filter]);
+        self::assertStringNotContainsString('href=', $local);
+        self::assertStringNotContainsString('style=', $local);
+        self::assertStringContainsString('id="test-status" value="enabled"', $local);
+        self::assertStringContainsString('id="test-type" value="scheduled"', $local);
+        self::assertMatchesRegularExpression('/<button[^>]*>.*Enabled.*Scheduled.*<\/button>/s', $local);
+        self::assertSame(2, substr_count($local, 'class="sel"'));
+    }
+
     public function testMixBlendsHexColors(): void
     {
         // weight 0 = pure A, weight 1 = pure B.
