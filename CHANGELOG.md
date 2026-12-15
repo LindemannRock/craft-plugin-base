@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.42.0](https://github.com/LindemannRock/craft-plugin-base/compare/v5.41.1...v5.42.0) - 2026-12-15
+
+
+### Added
+
+* **components:** support local grouped status filters ([f818e73](https://github.com/LindemannRock/craft-plugin-base/commit/f818e7386f6b0c49feae940da276f5db4b40b2b9))
+
 ## [5.41.1](https://github.com/LindemannRock/craft-plugin-base/compare/v5.41.0...v5.41.1) - 2026-12-11
 
 
