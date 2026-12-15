@@ -12,6 +12,10 @@ Common issues when using the base module and how to resolve them.
 
 ---
 
+## The filter button says All but some items are missing
+
+In a grouped filter, **All** applies to the first group. Open the menu and check the selected option in each remaining group. For example, choose **All Types** to clear a type restriction. Clear any search text as well.
+
 ## Twig Functions Not Available
 
 **Symptom:** Error like `Unknown "lrDatetime" filter` or `Unknown "lrPaletteColor" function`.

@@ -613,22 +613,21 @@
         const field = document.getElementById(choice.dataset.lrFilterInput);
         if (!button || !field) return;
 
-        const active = [];
-        const options = list.querySelectorAll('[data-lr-filter-input]');
-        for (const option of options) {
+        for (const option of list.querySelectorAll('[data-lr-filter-input]')) {
             if (option.dataset.lrFilterInput === field.id) {
                 option.classList.toggle('sel', option === choice);
             }
-            if (option.classList.contains('sel') && !option.hasAttribute('data-reset')) active.push(option);
         }
-        button.replaceChildren();
-        if (!active.length) {
-            const dot = document.createElement('span');
-            dot.className = 'status all';
-            button.append(dot, button.dataset.lrLocalFilter);
-        }
-        for (const option of active) {
-            button.append(option.querySelector('.status').cloneNode(true), ' ' + option.textContent.trim());
+
+        // As on CP tables, secondary filters only appear in the open menu.
+        if (field.id === button.dataset.lrPrimaryInput) {
+            if (choice.hasAttribute('data-reset')) {
+                const dot = document.createElement('span');
+                dot.className = 'status all';
+                button.replaceChildren(dot, button.dataset.lrLocalFilter);
+            } else {
+                button.replaceChildren(choice.querySelector('.status').cloneNode(true), ' ' + choice.textContent.trim());
+            }
         }
         field.value = choice.dataset.value;
         field.dispatchEvent(new Event('change', {bubbles: true}));

@@ -198,6 +198,8 @@ final class ColorHelperTest extends IntegrationTestCase
             'pageUrl' => '/items',
         ]);
         self::assertStringNotContainsString('data-lr-local-filter', $links);
+        self::assertStringNotContainsString('<input', $links);
+        self::assertMatchesRegularExpression('~<div class="btngroup">\s*<button ~', $links);
         self::assertSame(4, substr_count($links, 'href='));
         self::assertStringContainsString('type=scheduled', $links);
 
@@ -207,8 +209,16 @@ final class ColorHelperTest extends IntegrationTestCase
         self::assertStringNotContainsString('style=', $local);
         self::assertStringContainsString('id="test-status" value="enabled"', $local);
         self::assertStringContainsString('id="test-type" value="scheduled"', $local);
-        self::assertMatchesRegularExpression('/<button[^>]*>.*Enabled.*Scheduled.*<\/button>/s', $local);
+        self::assertStringContainsString('data-lr-primary-input="test-status"', $local);
+        self::assertMatchesRegularExpression('~<div class="btngroup">\s*<button ~', $local);
+        self::assertMatchesRegularExpression('/<button[^>]*>\s*<span class="status enabled"><\/span>\s*Enabled\s*<\/button>/s', $local);
         self::assertSame(2, substr_count($local, 'class="sel"'));
+
+        $filter['groups'][0]['current'] = '';
+        $typeOnly = $this->renderComponent('filter-status', ['filter' => $filter]);
+        self::assertMatchesRegularExpression('/<button[^>]*>\s*<span class="status all"><\/span>\s*All\s*<\/button>/s', $typeOnly);
+        self::assertStringContainsString('id="test-type" value="scheduled"', $typeOnly);
+        self::assertSame(2, substr_count($typeOnly, 'class="sel"'));
     }
 
     public function testMixBlendsHexColors(): void

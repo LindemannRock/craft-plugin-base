@@ -707,7 +707,7 @@ Grouped options can include `extraParams` to merge additional URL parameters for
 
 From Base 5.42.0, use `local: true` on a grouped status filter when leaving the page would interrupt editing. The default URL filters on listing pages keep working as before.
 
-Give each group a unique `inputId`, a string `current` value and an option that clears the group. Use an empty string for that option or set `resetValue` to match it. The button shows each active choice in group order. When every group is clear, it shows `filter.label`.
+Give each group a unique `inputId`, a string `current` value and an option that clears the group. Use an empty string for that option or set `resetValue` to match it. Put the primary filter first. The closed button shows only that group’s selected label and dot. Clearing the primary filter restores `filter.label` and the All dot. Secondary selections remain active. Open the menu to see or reset them.
 
 ```twig
 {% include 'lindemannrock-base/_components/filter-status' with {
@@ -721,7 +721,7 @@ Give each group a unique `inputId`, a string `current` value and an option that 
 } only %}
 ```
 
-Use the same translated option labels and palette keys as in the grouped example. For a local choice, use a Craft `status` class or a `colorKey` from the group’s color set. Each group writes to its own unnamed hidden input and fires a bubbling `change` event. Listen for that event in your asset bundle and filter the editor’s current data. The inputs stay out of the editor’s save request.
+Use the same translated option labels and palette keys as in the grouped example. For a local choice, use a Craft `status` class or a `colorKey` from the group’s color set. Each group writes to its own unnamed hidden input and fires a bubbling `change` event. Find the input by its `inputId`. The inputs sit before the button group so Craft keeps both ends of the button rounded. Listen for that event in your asset bundle and filter the editor’s current data. The inputs stay out of the editor’s save request.
 
 ### Dropdown Filter
 

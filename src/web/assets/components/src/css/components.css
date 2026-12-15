@@ -1399,10 +1399,6 @@ a.lr-unified-card-link:active {
     --outline-color: var(--gray-500);
 }
 
-[data-lr-local-filter] .status:not(:first-child) {
-    margin-inline-start: var(--s);
-}
-
 /* Menu header */
 .lr-menu-header {
     font-size: 11px;

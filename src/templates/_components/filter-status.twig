@@ -38,7 +38,6 @@
 {% do view.registerAssetBundle('lindemannrock\\base\\web\\assets\\components\\ComponentsAsset') %}
 
 {% set local = (filter.local ?? false) and (filter.groups ?? []) is not empty %}
-{% set active = [] %}
 {% if local %}
     {% set triggerId = (filter.groups|first).inputId ~ '-trigger' %}
 {% endif %}
@@ -49,24 +48,22 @@
 {% set currentOption = null %}
 {% set currentColorSet = filter.colorSet ?? null %}
 
-{% for option in filter.options ?? [] %}
+{% for option in local ? [] : (filter.options ?? []) %}
     {% if option.value == filter.current %}
         {% set currentOption = option %}
     {% endif %}
 {% endfor %}
 
 {% if filter.groups ?? false %}
-    {% for group in filter.groups %}
+    {% for group in local ? filter.groups|slice(0, 1) : filter.groups %}
         {% set groupCurrent = group.current ?? filter.current %}
         {% for option in group.options %}
-            {% if local and option.value is same as(groupCurrent) and option.value is not same as(group.resetValue ?? '') %}
-                {% set active = active|merge([{option: option, colorSet: group.colorSet ?? filter.colorSet ?? null}]) %}
-            {% elseif not local and option.value == groupCurrent %}
-                {# Only use first group's selection for button display #}
-                {% if not currentOption %}
-                    {% set currentOption = option %}
-                    {% set currentColorSet = group.colorSet ?? filter.colorSet ?? null %}
-                {% endif %}
+            {% set matchesCurrent = local
+                ? option.value is same as(groupCurrent) and option.value is not same as(group.resetValue ?? '')
+                : option.value == groupCurrent %}
+            {% if not currentOption and matchesCurrent %}
+                {% set currentOption = option %}
+                {% set currentColorSet = group.colorSet ?? filter.colorSet ?? null %}
             {% endif %}
         {% endfor %}
     {% endfor %}
@@ -75,7 +72,7 @@
 {# Resolve current button color #}
 {% set buttonStatusClass = '' %}
 {% set buttonStatusColor = '' %}
-{% if currentOption %}
+{% if not local and currentOption %}
     {% if currentOption.statusColor ?? false %}
         {% set buttonStatusColor = currentOption.statusColor %}
     {% elseif (currentOption.colorKey ?? false) and currentColorSet %}
@@ -86,22 +83,22 @@
     {% endif %}
 {% endif %}
 
+{% if local %}
+    {% for group in filter.groups %}
+        <input type="hidden" id="{{ group.inputId }}" value="{{ group.current ?? filter.current }}">
+    {% endfor %}
+{% endif %}
 <div class="btngroup">
-    {% if local %}
-        {% for group in filter.groups %}
-            <input type="hidden" id="{{ group.inputId }}" value="{{ group.current ?? filter.current }}">
-        {% endfor %}
-    {% endif %}
-    <button type="button" class="btn menubtn statusmenubtn"{% if local %} data-lr-local-filter="{{ filter.label }}" id="{{ triggerId }}"{% endif %}>
+    <button type="button" class="btn menubtn statusmenubtn"{% if local %} data-lr-local-filter="{{ filter.label }}" data-lr-primary-input="{{ (filter.groups|first).inputId }}" id="{{ triggerId }}"{% endif %}>
         {% if local %}
-            {% for selected in active %}
+            {% if currentOption %}
                 {% include 'lindemannrock-base/_components/status-dot' with {
-                    colorSet: selected.colorSet, value: selected.option.colorKey ?? null, status: selected.option.status ?? null,
+                    colorSet: currentColorSet, value: currentOption.colorKey ?? null, status: currentOption.status ?? null,
                 } only %}
-                {{ selected.option.label }}
+                {{ currentOption.label }}
             {% else %}
                 <span class="status all"></span>{{ filter.label }}
-            {% endfor %}
+            {% endif %}
         {% else %}
             <span class="status {{ buttonStatusClass }}"{% if buttonStatusColor %} style="background: {{ buttonStatusColor }};"{% endif %}></span>
             {{ currentOption.label ?? filter.label ?? 'All'|t('lindemannrock-base') }}
