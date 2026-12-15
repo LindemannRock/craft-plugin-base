@@ -31,14 +31,14 @@ Implements Bacon QR Code 3's `ImageBackEndInterface` for deterministic solid-fil
 |----------|------|-------|
 | `NEUTRAL_COLOR` | `string` | `'#aab6c1'` |
 | `DEFAULT_COLOR` | `array` | `['class' => 'default', 'color' => '#9aa5b1', ...]` |
-| `PALETTE` | `array` | Full 18-color palette keyed by name |
+| `PALETTE` | `array` | Full 20-color palette keyed by name |
 
 **Methods:**
 
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `getPaletteColor(string $name)` | `array` | Get palette color by name |
-| `getPaletteColorNames()` | `array` | List all 18 palette color names |
+| `getPaletteColorNames()` | `array` | List all 20 palette color names |
 | `getColorSet(string $name)` | `array` | Get all colors in a set |
 | `getSetColor(string $set, string $key)` | `array` | Get one color from a set |
 | `registerColorSet(string $name, array $colors)` | `void` | Register a custom color set |

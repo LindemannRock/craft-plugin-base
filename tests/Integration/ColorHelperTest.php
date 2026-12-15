@@ -35,15 +35,18 @@ final class ColorHelperTest extends IntegrationTestCase
 
         $names = ColorHelper::getPaletteColorNames();
 
-        // Palette is the documented 18-color set. If a future PR adds or
+        // Palette is the documented 20-color set. If a future PR adds or
         // removes a color this test fires so the docs can be updated
         // alongside the change.
-        self::assertCount(18, $names);
+        self::assertCount(20, $names);
         self::assertContains('emerald', $names);
         self::assertContains('fuchsia', $names);
         self::assertContains('sky', $names);
         self::assertNotContains('white', $names);
-        self::assertNotContains('black', $names);
+        foreach (['black' => ['#33404d', '51, 64, 77', '#000000'], 'light' => ['#e4edf6', '228, 237, 246', '#1f2933']] as $name => [$hex, $rgb, $text]) {
+            self::assertContains($name, $names);
+            self::assertSame(['class' => $name, 'color' => $hex, 'rgb' => $rgb, 'text' => $text], ColorHelper::getPaletteColor($name));
+        }
         self::assertNotContains('brown', $names);
 
         // Unknown name falls back to DEFAULT_COLOR (the documented contract,
@@ -75,6 +78,8 @@ final class ColorHelperTest extends IntegrationTestCase
         $set = [
             'active' => ColorHelper::getPaletteColor('teal'),
             'inactive' => ColorHelper::getPaletteColor('gray'),
+            'black' => ColorHelper::getPaletteColor('black'),
+            'light' => ColorHelper::getPaletteColor('light'),
         ];
 
         try {
@@ -85,6 +90,11 @@ final class ColorHelperTest extends IntegrationTestCase
             self::assertTrue(ColorHelper::hasColorSet('__base_test_status'));
             self::assertSame($set, ColorHelper::getColorSet('__base_test_status'));
             self::assertSame($set['active'], ColorHelper::getSetColor('__base_test_status', 'active'));
+            foreach (['black', 'light'] as $name) {
+                $args = ['colorSet' => '__base_test_status', 'value' => $name, 'label' => $name];
+                self::assertStringContainsString('class="status-label ' . $name . '"', $this->renderComponent('badge', $args));
+                self::assertStringContainsString('class="status ' . $name . '"', $this->renderComponent('status-dot', $args));
+            }
         } finally {
             // ColorHelper::$colorSets is a per-process static, so a registered
             // set leaks into every subsequent test in the same PHPUnit run.
@@ -102,6 +112,14 @@ final class ColorHelperTest extends IntegrationTestCase
     {
         $status = ColorHelper::getColorSet('status');
 
+        foreach (['active' => 'teal', 'inactive' => 'gray', 'suspended' => 'red', 'warning' => 'amber'] as $value => $color) {
+            self::assertSame(ColorHelper::PALETTE[$color] + ['dot' => $value], $status[$value]);
+            $args = ['colorSet' => 'status', 'value' => $value, 'label' => $value];
+            $badge = $this->renderComponent('badge', $args);
+            self::assertStringContainsString('class="status-label ' . $color . '"', $badge);
+            self::assertStringContainsString('class="status ' . $value . '"', $badge);
+            self::assertStringContainsString('class="status ' . $value . '"', $this->renderComponent('status-dot', $args));
+        }
         self::assertArrayHasKey('error', $status);
         self::assertSame(
             array_merge(ColorHelper::PALETTE['red'], ['dot' => 'red']),

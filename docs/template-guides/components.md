@@ -23,7 +23,7 @@ Look up colors from a registered [color set](../feature-tour/color-helper.md):
 } only %}
 ```
 
-The generic `status` set accepts `enabled`, `disabled`, `pending`, `expired`, `error`, `live`, `on`, and `off`. Use `error` for a red error badge:
+The generic `status` set accepts `enabled`, `disabled`, `pending`, `expired`, `error`, `live`, `on`, `off`, `active`, `inactive`, `suspended`, and `warning`. Use `error` for a red error badge:
 
 ```twig
 {% include 'lindemannrock-base/_components/badge' with {

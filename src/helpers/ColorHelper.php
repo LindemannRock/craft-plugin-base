@@ -61,8 +61,8 @@ class ColorHelper
     /**
      * Color palette with CSS classes and hex values
      *
-     * Includes Craft's Tailwind-based colors (500 for dot, 800/900 for text).
-     * Custom colors can be added here - they just won't have a CSS class.
+     * Named classes use Craft's badge and dot styles. Explicit values also
+     * support consumers that render a color directly, such as linked filters.
      *
      * @var array<string, array{class: string, color: string, rgb: string, text: string}>
      */
@@ -175,6 +175,18 @@ class ColorHelper
             'rgb' => '14, 165, 233',
             'text' => '#075985',
         ],
+        'black' => [
+            'class' => 'black',
+            'color' => '#33404d',
+            'rgb' => '51, 64, 77',
+            'text' => '#000000',
+        ],
+        'light' => [
+            'class' => 'light',
+            'color' => '#e4edf6',
+            'rgb' => '228, 237, 246',
+            'text' => '#1f2933',
+        ],
     ];
 
     /**
@@ -210,6 +222,10 @@ class ColorHelper
                 'live' => array_merge(self::PALETTE['teal'], ['dot' => 'live']),
                 'on' => array_merge(self::PALETTE['green'], ['dot' => 'on']),
                 'off' => array_merge(self::PALETTE['red'], ['dot' => 'off']),
+                'active' => array_merge(self::PALETTE['teal'], ['dot' => 'active']),
+                'inactive' => array_merge(self::PALETTE['gray'], ['dot' => 'inactive']),
+                'suspended' => array_merge(self::PALETTE['red'], ['dot' => 'suspended']),
+                'warning' => array_merge(self::PALETTE['amber'], ['dot' => 'warning']),
             ],
 
             // =================================================================

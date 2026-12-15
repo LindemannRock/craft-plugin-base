@@ -17,7 +17,7 @@ Common utilities and building blocks for LindemannRock Craft CMS plugins.
 - **Settings Traits** — database persistence, config file overrides, custom display names
 - **DateFormatHelper** — centralized date/time formatting with timezone-aware SQL expressions
 - **DateRangeHelper** — standardized date range selection, bounds, and query filtering
-- **ColorHelper** — 18-color palette and 16 built-in color sets for consistent styling
+- **ColorHelper** — 20-color palette and 16 built-in color sets for consistent styling
 - **PluginThemeStyleHelper** — icon-derived CSS variables for branded plugin heroes and docs surfaces
 - **QrCodeRendererHelper** — Craft-driver-aware Bacon QR Code PNG rendering with Imagick and full solid-style GD support
 - **Disposable Cache Storage** — capability-driven file/application-cache resolution and shared effective-state presentation

@@ -1,10 +1,10 @@
 # ColorHelper @since(5.8.0)
 
-Centralized color definitions for badges, filters, and status indicators. Provides a unified palette of 18 colors and 16 built-in color sets that plugins share for consistent styling.
+Centralized color definitions for badges, filters, and status indicators. Provides a unified palette of 20 colors and 16 built-in color sets that plugins share for consistent styling.
 
 ## Palette Colors
 
-The palette contains 18 colors, each with four properties:
+The palette contains 20 colors, each with four properties:
 
 | Property | Description | Example (`teal`) |
 |----------|-------------|------------------|
@@ -13,7 +13,9 @@ The palette contains 18 colors, each with four properties:
 | `rgb` | RGB values for semi-transparent backgrounds | `'20, 184, 166'` |
 | `text` | Dark text color for readability | `'#115e59'` |
 
-**Available colors:** `teal`, `cyan`, `gray`, `orange`, `red`, `blue`, `pink`, `purple`, `green`, `yellow`, `amber`, `emerald`, `indigo`, `violet`, `fuchsia`, `rose`, `lime`, `sky`
+**Available colors:** `teal`, `cyan`, `gray`, `orange`, `red`, `blue`, `pink`, `purple`, `green`, `yellow`, `amber`, `emerald`, `indigo`, `violet`, `fuchsia`, `rose`, `lime`, `sky`, `black`, `light`
+
+Craft supplies the badge and dot styles for these names. For example, `black` uses a dark gray dot and black text. The `light` dot is paler than `gray`, so pair it with a visible label. The explicit color values are available for charts and other consumers that draw their own indicators.
 
 ### Getting a Palette Color
 
@@ -78,7 +80,7 @@ In Twig:
 
 | Color Set | Values | Use Case |
 |-----------|--------|----------|
-| `status` | enabled, disabled, pending, expired, error, live, on, off | Generic status values; `error` uses the standard red palette |
+| `status` | enabled, disabled, pending, expired, error, live, on, off, active, inactive, suspended, warning | Generic status values; `error` uses the standard red palette |
 | `yesNo` | yes, no, true, false | Boolean indicators |
 | `handled` | yes, no, true, false | Handled state |
 | `configSource` | config, database | Configuration source |
