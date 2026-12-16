@@ -2,6 +2,10 @@
 
 Common issues when using the base module and how to resolve them.
 
+## Why are some labels still in English after I select Bokmål?
+
+Check that your account **Language** is Norwegian Bokmål. Changing the formatting locale alone leaves the interface language unchanged. If you use custom translations, check the [Bokmål override path](translations.md) for this plugin. Shared controls use `translations/nb/lindemannrock-base.php`.
+
 ## Composer Blocks an Update on Older Craft Versions
 
 **Symptom:** Composer reports that Base requires Craft 5.12.6 or newer, or rejects an older Craft version because of dependency security advisories.
