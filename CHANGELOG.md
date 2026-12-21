@@ -1,5 +1,19 @@
 # Changelog
 
+## [5.43.0](https://github.com/LindemannRock/craft-plugin-base/compare/v5.42.0...v5.43.0) (2026-12-21)
+
+
+### Added
+
+* **helpers:** add black and light palette colors and four Craft statuses ([9e58381](https://github.com/LindemannRock/craft-plugin-base/commit/9e583813dfcfca87c794144719b8b31555a55d01))
+
+
+### Fixed
+
+* **components:** show only the primary selection on local filter buttons ([dd1fe21](https://github.com/LindemannRock/craft-plugin-base/commit/dd1fe217684bdc0e076b845c1f0e215ca530af29))
+* **cp:** display Norwegian Bokmål for Craft accounts ([27fc652](https://github.com/LindemannRock/craft-plugin-base/commit/27fc652bce08f824ee8f5b7566b6fdd74940acad))
+* **deps:** require Craft CMS 5.12.7 ([4f23851](https://github.com/LindemannRock/craft-plugin-base/commit/4f23851e9ea5696cd61b1bb992369ce887a2c07d))
+
 ## [5.42.0](https://github.com/LindemannRock/craft-plugin-base/compare/v5.41.1...v5.42.0) - 2026-12-15
 
 
