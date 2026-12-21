@@ -13,6 +13,46 @@ function executable(pathname, source) {
     chmodSync(pathname, 0o700);
 }
 
+// Simulates an ambient non-interactive Bash startup file that puts other commands ahead of the mocks.
+function hostileStartup() {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'base-compat-startup-'));
+    const sentinelRoot = path.join(root, 'bin');
+    const logPath = path.join(root, 'sentinel.log');
+    const startupPath = path.join(root, 'startup.sh');
+    const previous = process.env.BASH_ENV;
+    mkdirSync(sentinelRoot);
+    for (const command of ['composer', 'ddev']) {
+        executable(path.join(sentinelRoot, command), `#!/bin/sh\nprintf '%s\\n' '${command}' >> '${logPath}'\nexit 97\n`);
+    }
+    writeFileSync(startupPath, `export PATH='${sentinelRoot}':"$PATH"\n`);
+
+    return {
+        startupPath,
+        select(value) {
+            rmSync(logPath, {force: true});
+            if (value === undefined) {
+                delete process.env.BASH_ENV;
+            } else {
+                process.env.BASH_ENV = value;
+            }
+        },
+        calls() {
+            return existsSync(logPath) ? readFileSync(logPath, 'utf8') : '';
+        },
+        assertIntercepts(command) {
+            const probePath = path.join(root, 'probe.sh');
+            writeFileSync(probePath, `${command}\n`);
+            const result = spawnSync('/bin/bash', [probePath], {encoding: 'utf8', env: {PATH: '/usr/bin:/bin', BASH_ENV: startupPath}});
+            assert.equal(result.status, 97, result.stderr);
+            assert.equal(this.calls(), `${command}\n`);
+        },
+        cleanup() {
+            this.select(previous);
+            rmSync(root, {recursive: true, force: true});
+        },
+    };
+}
+
 function fixture({
     install = false,
     failureMatch = '',
@@ -93,6 +133,7 @@ exit 0
     argumentsList.push('--php-version', requestedPhp);
     const environment = {
         ...process.env,
+        BASH_ENV: '',
         PATH: `${binRoot}:${process.env.PATH}`,
         CRAFT_COMPAT_TEMP_ROOT: tempRoot,
         BASE_COMPAT_TEST_LOG: logPath,
@@ -253,5 +294,49 @@ test('cleanup failure never hides the primary status and fails clean success', a
                 current.cleanup();
             }
         });
+    }
+});
+
+test('compatibility fixtures use only mocked commands regardless of inherited Bash startup', async (context) => {
+    const startup = hostileStartup();
+    try {
+        startup.assertIntercepts('composer');
+        const cases = [
+            ['unset startup', undefined, '', 0],
+            ['empty startup', '', '', 0],
+            ['populated startup', startup.startupPath, '', 0],
+            ['populated startup with install failure', startup.startupPath, 'ddev craft install', 41],
+        ];
+        for (const launch of ['run', 'spawn']) {
+            for (const [name, value, failureMatch, expected] of cases) {
+                await context.test(`${launch}: ${name}`, async () => {
+                    startup.select(value);
+                    const current = fixture({install: true, failureMatch});
+                    try {
+                        let status;
+                        if (launch === 'run') {
+                            status = current.run().status;
+                        } else {
+                            const child = current.spawn();
+                            child.stdout.resume();
+                            child.stderr.resume();
+                            status = await new Promise((resolve, reject) => {
+                                child.once('error', reject);
+                                child.once('close', resolve);
+                            });
+                        }
+                        assert.equal(startup.calls(), '');
+                        assert.equal(status, expected);
+                        assert.match(current.log(), /^composer:create-project /m);
+                        assert.match(current.log(), /^ddev:delete -Oy /m);
+                        current.assertOwnedStateRemoved();
+                    } finally {
+                        current.cleanup();
+                    }
+                });
+            }
+        }
+    } finally {
+        startup.cleanup();
     }
 });

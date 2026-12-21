@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -11,6 +11,46 @@ const hookSource = path.join(packageRoot, '.githooks/pre-commit');
 function executable(pathname, source) {
     writeFileSync(pathname, source, {mode: 0o700});
     chmodSync(pathname, 0o700);
+}
+
+// Simulates an ambient non-interactive Bash startup file that puts other commands ahead of the mocks.
+function hostileStartup() {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'base-hook-startup-'));
+    const sentinelRoot = path.join(root, 'bin');
+    const logPath = path.join(root, 'sentinel.log');
+    const startupPath = path.join(root, 'startup.sh');
+    const previous = process.env.BASH_ENV;
+    mkdirSync(sentinelRoot);
+    for (const command of ['composer', 'ddev', 'php']) {
+        executable(path.join(sentinelRoot, command), `#!/bin/sh\nprintf '%s\\n' '${command}' >> '${logPath}'\nexit 97\n`);
+    }
+    writeFileSync(startupPath, `export PATH='${sentinelRoot}':"$PATH"\n`);
+
+    return {
+        startupPath,
+        select(value) {
+            rmSync(logPath, {force: true});
+            if (value === undefined) {
+                delete process.env.BASH_ENV;
+            } else {
+                process.env.BASH_ENV = value;
+            }
+        },
+        calls() {
+            return existsSync(logPath) ? readFileSync(logPath, 'utf8') : '';
+        },
+        assertIntercepts(command) {
+            const probePath = path.join(root, 'probe.sh');
+            writeFileSync(probePath, `${command}\n`);
+            const result = spawnSync('/bin/bash', [probePath], {encoding: 'utf8', env: {PATH: '/usr/bin:/bin', BASH_ENV: startupPath}});
+            assert.equal(result.status, 97, result.stderr);
+            assert.equal(this.calls(), `${command}\n`);
+        },
+        cleanup() {
+            this.select(previous);
+            rmSync(root, {recursive: true, force: true});
+        },
+    };
 }
 
 function fixture({workspace = false, activePhpVersion = '8.3.30', ddevExit = 0, platformExit = 0, qualityExit = 0, ciExit = 0} = {}) {
@@ -46,6 +86,7 @@ exit 91
 
     const environment = {
         ...process.env,
+        BASH_ENV: '',
         PATH: `${binRoot}:/usr/bin:/bin`,
         BASE_HOOK_TEST_LOG: logPath,
     };
@@ -149,5 +190,37 @@ test('standalone validation and composer ci failures preserve their exact status
                 current.cleanup();
             }
         });
+    }
+});
+
+test('hook fixtures use only mocked commands regardless of inherited Bash startup', async (context) => {
+    const startup = hostileStartup();
+    try {
+        startup.assertIntercepts('composer');
+        for (const [name, value, options, expected, pattern] of [
+            ['unset startup', undefined, {}, 0, /^composer:ci$/m],
+            ['empty startup', '', {}, 0, /^composer:ci$/m],
+            ['populated startup', startup.startupPath, {}, 0, /^composer:ci$/m],
+            ['populated startup in the workspace', startup.startupPath, {workspace: true}, 0, /^ddev:exec /m],
+            ['populated startup with platform failure', startup.startupPath, {platformExit: 42}, 42, /^composer:check-platform-reqs /m],
+            ['populated startup with quality platform failure', startup.startupPath, {qualityExit: 79}, 79, /^php:scripts\/check-quality-platform\.php$/m],
+            ['populated startup with composer ci failure', startup.startupPath, {ciExit: 43}, 43, /^composer:ci$/m],
+        ]) {
+            await context.test(name, () => {
+                startup.select(value);
+                const current = fixture(options);
+                try {
+                    const result = current.run();
+                    assert.equal(startup.calls(), '');
+                    assert.equal(result.status, expected, result.stderr);
+                    assert.match(current.log(), pattern);
+                    assertReadOnly(current);
+                } finally {
+                    current.cleanup();
+                }
+            });
+        }
+    } finally {
+        startup.cleanup();
     }
 });

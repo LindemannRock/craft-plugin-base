@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -61,7 +61,14 @@ exit 0
     };
 }
 
-function actFailureFixture() {
+const checkout = '      - uses: actions/checkout@v6';
+const trust = `      - name: Trust checked-out repository
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"`;
+const gate = `      - name: Complete package quality gate
+        run: composer quality-gate`;
+const workflow = (steps) => `jobs:\n  quality-gates:\n    steps:\n${steps.join('\n')}\n`;
+
+function actFixture({content = workflow([checkout, trust, gate]), actExit = 0} = {}) {
     const root = mkdtempSync(path.join(os.tmpdir(), 'base-act-'));
     const binRoot = path.join(root, 'bin');
     const resourceRoot = path.join(root, 'run-owned-act-resources');
@@ -71,15 +78,10 @@ function actFailureFixture() {
     mkdirSync(binRoot, {recursive: true});
     mkdirSync(resourceRoot, {recursive: true});
     cpSync(path.join(packageRoot, 'scripts/act-quality-gates'), path.join(root, 'scripts/act-quality-gates'));
-    writeFileSync(path.join(root, '.github/workflows/ci.yml'), `jobs:
-  quality-gates:
-    steps:
-      - name: Complete package quality gate
-        run: composer quality-gate
-`);
+    writeFileSync(path.join(root, '.github/workflows/ci.yml'), content);
     const fakeAct = path.join(binRoot, 'act');
     writeFileSync(fakeAct, `#!/bin/sh
-printf '%s\n' "$*" > "$BASE_ACT_ARGUMENT_LOG"
+printf '%s\n' "$*" >> "$BASE_ACT_ARGUMENT_LOG"
 touch "$BASE_ACT_RESOURCE_ROOT/job-container"
 touch "$BASE_ACT_RESOURCE_ROOT/service-container"
 touch "$BASE_ACT_RESOURCE_ROOT/network"
@@ -87,18 +89,21 @@ touch "$BASE_ACT_RESOURCE_ROOT/volume"
 case " $* " in
   *" --rm "*) rm -f "$BASE_ACT_RESOURCE_ROOT"/* ;;
 esac
-exit 73
+exit ${actExit}
 `, {mode: 0o700});
     chmodSync(fakeAct, 0o700);
 
     return {
         resourceRoot,
         logPath,
+        launches() {
+            return existsSync(logPath) ? readFileSync(logPath, 'utf8').trim().split('\n') : [];
+        },
         run() {
-            return spawnSync('/bin/bash', ['scripts/act-quality-gates'], {
+            return spawnSync('/bin/bash', ['scripts/act-quality-gates', '--verbose'], {
                 cwd: root,
                 encoding: 'utf8',
-                env: {...process.env, PATH: `${binRoot}:/usr/bin:/bin`, BASE_ACT_ARGUMENT_LOG: logPath, BASE_ACT_RESOURCE_ROOT: resourceRoot},
+                env: {...process.env, BASH_ENV: '', PATH: `${binRoot}:/usr/bin:/bin`, BASE_ACT_ARGUMENT_LOG: logPath, BASE_ACT_RESOURCE_ROOT: resourceRoot},
             });
         },
         cleanup() {
@@ -201,7 +206,7 @@ test('CI and Act select the same aggregate authority', () => {
 });
 
 test('controlled Act failure stays nonzero and removes every run-owned resource', () => {
-    const current = actFailureFixture();
+    const current = actFixture({actExit: 73});
     try {
         const result = current.run();
         assert.equal(result.status, 73, result.stderr);
@@ -209,5 +214,78 @@ test('controlled Act failure stays nonzero and removes every run-owned resource'
         assert.deepEqual(readdirSync(current.resourceRoot), []);
     } finally {
         current.cleanup();
+    }
+});
+
+test('Act launches exactly once for the shipped workflow and forwards arguments', () => {
+    const current = actFixture({content: readFileSync(path.join(packageRoot, '.github/workflows/ci.yml'), 'utf8')});
+    try {
+        const result = current.run();
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(current.launches().length, 1);
+        assert.match(current.launches()[0], /-j quality-gates .*--verbose --rm$/);
+        assert.deepEqual(readdirSync(current.resourceRoot), []);
+    } finally {
+        current.cleanup();
+    }
+});
+
+test('Act rejects invalid workspace trust before launch', async (context) => {
+    const wildcard = trust.replace('$GITHUB_WORKSPACE', '*');
+    const otherTrust = trust.replace('$GITHUB_WORKSPACE', '/tmp/other');
+    for (const [name, steps, pattern] of [
+        ['missing trust', [checkout, gate], /must trust exactly "\$GITHUB_WORKSPACE"/],
+        ['duplicate trust', [checkout, trust, trust, gate], /must trust exactly "\$GITHUB_WORKSPACE"/],
+        ['additional trusted directory', [checkout, trust, otherTrust, gate], /must trust exactly "\$GITHUB_WORKSPACE"/],
+        ['quoted wildcard trust', [checkout, wildcard, gate], /never use wildcard/],
+        ['unquoted wildcard beside exact trust', [checkout, trust, wildcard.replace('"*"', '*'), gate], /never use wildcard/],
+        ['trust before checkout', [trust, checkout, gate], /after checkout and before composer quality-gate/],
+        ['trust after the gate', [checkout, gate, trust], /after checkout and before composer quality-gate/],
+    ]) {
+        await context.test(name, () => {
+            const current = actFixture({content: workflow(steps)});
+            try {
+                const result = current.run();
+                assert.deepEqual(current.launches(), []);
+                assert.equal(result.status, 1, result.stderr);
+                assert.match(result.stderr, pattern);
+            } finally {
+                current.cleanup();
+            }
+        });
+    }
+});
+
+test('Act fixture uses only its mock when inherited Bash startup selects another command', () => {
+    const startupRoot = mkdtempSync(path.join(os.tmpdir(), 'base-act-startup-'));
+    const previous = process.env.BASH_ENV;
+    try {
+        const startupPath = path.join(startupRoot, 'startup.sh');
+        const sentinelLog = path.join(startupRoot, 'sentinel.log');
+        writeFileSync(path.join(startupRoot, 'act'), `#!/bin/sh\nprintf 'act\\n' >> '${sentinelLog}'\nexit 97\n`, {mode: 0o700});
+        writeFileSync(startupPath, `export PATH='${startupRoot}':"$PATH"\n`);
+        const probePath = path.join(startupRoot, 'probe.sh');
+        writeFileSync(probePath, 'act\n');
+        const intercepted = spawnSync('/bin/bash', [probePath], {env: {PATH: '/usr/bin:/bin', BASH_ENV: startupPath}});
+        assert.equal(intercepted.status, 97);
+        rmSync(sentinelLog);
+
+        process.env.BASH_ENV = startupPath;
+        const current = actFixture();
+        try {
+            const result = current.run();
+            assert.equal(existsSync(sentinelLog), false);
+            assert.equal(result.status, 0, result.stderr);
+            assert.equal(current.launches().length, 1);
+        } finally {
+            current.cleanup();
+        }
+    } finally {
+        if (previous === undefined) {
+            delete process.env.BASH_ENV;
+        } else {
+            process.env.BASH_ENV = previous;
+        }
+        rmSync(startupRoot, {recursive: true, force: true});
     }
 });
