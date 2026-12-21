@@ -1,6 +1,6 @@
 # Changelog
 
-## [5.43.0](https://github.com/LindemannRock/craft-plugin-base/compare/v5.42.0...v5.43.0) (2026-12-21)
+## [5.43.0](https://github.com/LindemannRock/craft-plugin-base/compare/v5.42.0...v5.43.0) - 2026-12-21
 
 
 ### Added
