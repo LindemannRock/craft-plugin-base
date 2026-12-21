@@ -167,8 +167,8 @@ final class ApplicationCacheTest extends IntegrationTestCase
 
         $messages = array_filter(
             array_slice(Craft::getLogger()->messages, $messageOffset),
-            static fn(array $message): bool => ($message[1] ?? null) === Logger::LEVEL_WARNING
-                && ($message[2] ?? null) === 'lindemannrock-base'
+            static fn(array $message): bool => $message[1] === Logger::LEVEL_WARNING
+                && $message[2] === 'lindemannrock-base'
                 && (str_contains((string)($message[0] ?? ''), $contextA)
                     || str_contains((string)($message[0] ?? ''), $contextB)),
         );

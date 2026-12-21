@@ -4,10 +4,10 @@
 
 | Requirement | Version |
 |-------------|---------|
-| [Craft CMS](https://craftcms.com/) | 5.12.6+ |
+| [Craft CMS](https://craftcms.com/) | 5.12.7+ |
 | [PHP](https://php.net/) | 8.2+ |
 
-Craft 5.12.6 is the minimum because it fixes critical and other security vulnerabilities. It also retains Illuminate 11 support, which resolves the Carbon security-advisory conflicts encountered on Craft 5.12.3 and 5.12.4. Update older Craft installations before updating Base, and keep Craft on a current security patch release.
+Base 5.43.0 requires [Craft 5.12.7](https://github.com/craftcms/cms/releases/tag/5.12.7) or later in the 5.x series. This release updates Yii to 2.0.56 and Twig to 3.32.1. If your site runs an older Craft version, update Craft before or alongside Base.
 
 ## Module Type
 
