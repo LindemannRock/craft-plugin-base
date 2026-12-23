@@ -13,6 +13,13 @@ const workspaceContainerMode = workspaceMode && existsSync('/.dockerenv');
 
 const constituents = [
     {
+        id: 'php-diagnostics',
+        family: 'php-compiler',
+        standalone: ['composer', ['check-php-diagnostics']],
+        workspace: ['ddev', ['exec', 'cd plugins/base && composer check-php-diagnostics']],
+        container: ['composer', ['check-php-diagnostics']],
+    },
+    {
         id: 'platform-compatibility',
         family: 'platform',
         standalone: ['composer', ['check-platform-reqs', '--no-interaction']],

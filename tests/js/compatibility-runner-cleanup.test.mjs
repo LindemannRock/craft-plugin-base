@@ -72,6 +72,8 @@ function fixture({
     mkdirSync(tempRoot, {recursive: true});
     mkdirSync(resourceRoot, {recursive: true});
     cpSync(runnerSource, path.join(fixturePackageRoot, 'scripts/test-craft-compat'));
+    cpSync(path.join(packageRoot, 'scripts/check-php-diagnostics.php'), path.join(fixturePackageRoot, 'scripts/check-php-diagnostics.php'));
+    writeFileSync(path.join(fixturePackageRoot, 'fixture.php'), '<?php');
     writeFileSync(path.join(fixturePackageRoot, 'composer.json'), JSON.stringify({
         name: 'lindemannrock/craft-plugin-base',
         type: 'yii2-module',
@@ -115,6 +117,7 @@ if [[ "$1" == "delete" ]]; then
   exit 0
 fi
 if [[ "$1" == "exec" && "$2" == "test" ]]; then exit 0; fi
+if [[ "$*" == *check-php-diagnostics.php* && "$BASE_COMPAT_FAIL_MATCH" == "compiler" ]]; then exit 41; fi
 if [[ "$1" == "exec" && "$2" == "php" ]]; then
   case "$4" in
     *PHP_MAJOR_VERSION*) printf '%s' "$BASE_COMPAT_ACTUAL_PHP_ROW" ;;
@@ -212,6 +215,7 @@ test('install mode preserves the Yii module smoke path and cleans every partial 
         ['success', '', 0],
         ['config failure', 'ddev config ', 41],
         ['start failure', 'ddev start', 41],
+        ['compiler failure', 'compiler', 41],
         ['Craft install failure', 'ddev craft install', 41],
         ['module smoke failure', 'ddev exec env', 41],
     ]) {
