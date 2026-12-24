@@ -1427,12 +1427,15 @@ class ExportHelper
         $filename = $filename ?: 'export';
 
         $response = Craft::$app->getResponse();
+        // Yii's raw formatter still replaces content when response data is present.
+        $response->format = Response::FORMAT_RAW;
+        $response->data = null;
+        $response->content = $content;
         $response->headers->set('Content-Type', $contentType . '; charset=utf-8');
         $response->headers->set('Content-Disposition', 'attachment; filename="' . $filename . '"');
         $response->headers->set('Cache-Control', 'no-cache, no-store, must-revalidate');
         $response->headers->set('Pragma', 'no-cache');
         $response->headers->set('Expires', '0');
-        $response->content = $content;
 
         return $response;
     }
