@@ -238,22 +238,10 @@ final class ExportHelperTest extends IntegrationTestCase
             ['filename' => 'tail', 'headers' => ['Name'], 'rows' => [['a,b'], ['@end']]],
         ];
         $response = ExportHelper::dispatchSections($sections, 'csv', 'records.zip');
-        $path = tempnam(sys_get_temp_dir(), 'csv_sections_');
-        self::assertIsString($path);
-        try {
-            self::assertSame(strlen($response->content), file_put_contents($path, $response->content));
-            $archive = new ZipArchive();
-            self::assertTrue($archive->open($path, ZipArchive::CHECKCONS));
-            try {
-                self::assertSame(2, $archive->numFiles);
-                self::assertSame("h\n" . str_repeat($value . "\n", 3000), $archive->getFromName('data/large.csv'));
-                self::assertSame("Name\n\"a,b\"\n'@end\n", $archive->getFromName('tail.csv'));
-            } finally {
-                $archive->close();
-            }
-        } finally {
-            unlink($path);
-        }
+        self::assertZipMembers($response->content, [
+            'data/large.csv' => "h\n" . str_repeat($value . "\n", 3000),
+            'tail.csv' => "Name\n\"a,b\"\n'@end\n",
+        ]);
     }
 
     public function testCsvEncodingFailureLeavesTheResponseUntouchedAndAllowsRetry(): void
@@ -571,6 +559,199 @@ final class ExportHelperTest extends IntegrationTestCase
             $spreadsheet->disconnectWorksheets();
         } finally {
             @unlink($tempFile);
+        }
+    }
+
+    public function testZipPreservesOrderedMembersAcrossNormalizationAndCollisions(): void
+    {
+        $binary = random_bytes(1048576);
+        $large = str_repeat("界\0", 524288);
+        $files = [
+            '../Raw Data\\Data!.BIN' => $binary,
+            ['name' => 'raw-data/./data.bin', 'content' => $large],
+            ['name' => 'raw-data/data.bin', 'content' => ''],
+            ['content' => 'ignored'],
+            ['name' => '0', 'content' => 'ignored'],
+            'ignored',
+            'Résumé/東京/Report.txt' => 'Café 東京',
+            ['name' => 'last', 'content' => "\0\xffend"],
+        ];
+        $expected = [
+            'raw-data/data.bin' => $binary,
+            'raw-data/data-2.bin' => $large,
+            'raw-data/data-3.bin' => '',
+            'r-sum/file-2/report.txt' => 'Café 東京',
+            'last' => "\0\xffend",
+        ];
+        self::assertZipMembers(ExportHelper::zipContent($files), $expected);
+        $response = ExportHelper::toZip($files, 'bundle.zip');
+        self::assertSame('attachment; filename="bundle.zip"', $response->headers->get('Content-Disposition'));
+        self::assertZipMembers($response->content, $expected);
+    }
+
+    public function testZipFailuresLeaveTheDownloadUntouchedAndAllowRetry(): void
+    {
+        $response = Craft::$app->getResponse();
+        $response->content = 'original';
+        $headers = $response->headers->toArray();
+        $invalid = new class() {
+            public function __toString(): string
+            {
+                throw new \RuntimeException('Cannot prepare member');
+            }
+        };
+        foreach ([[], [['name' => false], ['content' => 'skip']], ['a' => 'ok', str_repeat('a/', 32768) . 'x' => 'end']] as $files) {
+            try {
+                ExportHelper::toZip($files, 'invalid');
+                self::fail('Expected rejection of an empty or unrepresentable archive.');
+            } catch (\yii\web\BadRequestHttpException $exception) {
+                self::assertSame('Failed to read generated ZIP file.', $exception->getMessage());
+            }
+        }
+        try {
+            ExportHelper::toZip(['a' => 'ok', 'b' => $invalid], 'invalid');
+            self::fail('Expected member preparation to fail.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame('Cannot prepare member', $exception->getMessage());
+        }
+        self::assertSame('original', $response->content);
+        self::assertSame($headers, $response->headers->toArray());
+        self::assertZipMembers(ExportHelper::toZip(['empty' => ''], 'retry')->content, ['empty' => '']);
+    }
+
+    public function testZipRejectsFailedOperationsAndReleasesTheWriterBeforeCleanup(): void
+    {
+        // An isolated PHP process can substitute the extension and filesystem without
+        // changing the application. Model a readable placeholder and a stale stat cache.
+        $probe = <<<'PHP'
+            namespace {
+                class Craft {
+                    public static function t($category, $message) { return $message; }
+                }
+                class ZipArchive {
+                    const CREATE = 1, OVERWRITE = 8;
+                    public $numFiles = 0;
+                    function open($path, $flags) {
+                        $GLOBALS['writer'] = WeakReference::create($this);
+                        return $GLOBALS['fault'] === 'open' ? 11 : true;
+                    }
+                    function addFromString($name, $content) {
+                        global $fault;
+                        if ($fault === 'rollback') throw new RuntimeException('primary');
+                        if ($fault !== 'count') {
+                            $this->numFiles++;
+                        }
+                        return $fault !== "add-$name";
+                    }
+                    function unchangeAll() {
+                        if ($GLOBALS['fault'] === 'rollback') throw new RuntimeException('secondary');
+                        return true;
+                    }
+                    function close() {
+                        global $fault, $data;
+                        $data = match ($fault) {
+                            'missing' => null,
+                            'empty' => '',
+                            default => 'complete',
+                        };
+                        if ($fault === 'throw' || $fault === 'both') {
+                            throw new RuntimeException('primary');
+                        }
+                        return $fault !== 'close';
+                    }
+                }
+            }
+            namespace yii\web {
+                class BadRequestHttpException extends \Exception {}
+            }
+            namespace lindemannrock\base\helpers {
+                require $argv[1];
+                class SafeSegmentHelper {
+                    static function filenamePart($part, ...$args) { return $part; }
+                }
+                function tempnam($dir, $prefix) {
+                    global $fault, $data, $fresh;
+                    $fresh = false;
+                    if ($fault === 'allocate') return false;
+                    $data = '';
+                    return 'owned';
+                }
+                function clearstatcache($realpath, $path) { $GLOBALS['fresh'] = $path === 'owned'; }
+                function filesize($path) {
+                    global $fresh, $fault, $data;
+                    if (!$fresh || $data === null) return false;
+                    return strlen($data) + ($fault === 'size' ? 1 : 0);
+                }
+                function file_get_contents($path) {
+                    return match ($GLOBALS['fault']) {
+                        'read' => false,
+                        'short' => 'part',
+                        default => $GLOBALS['data'],
+                    };
+                }
+                function file_exists($path) { return $GLOBALS['data'] !== null; }
+                function unlink($path) {
+                    global $fault, $writer, $data;
+                    if ($path !== 'owned' || $writer->get() !== null) throw new \LogicException('unsafe unlink');
+                    if ($fault === 'both') throw new \RuntimeException('secondary');
+                    if ($fault === 'cleanup') return false;
+                    $data = null;
+                    return true;
+                }
+                function error_log($message) { echo "$message\n"; }
+                $data = null;
+                foreach (array_slice($argv, 2) as $fault) {
+                    try {
+                        ExportHelper::toZip(['a' => 'one', 'b' => 'two'], 'broken');
+                        throw new \LogicException("Accepted $fault");
+                    } catch (\yii\web\BadRequestHttpException $exception) {
+                        echo "$fault\n";
+                    } catch (\RuntimeException $exception) {
+                        echo $exception->getMessage() . "\n";
+                    }
+                    if (($data !== null) !== in_array($fault, ['cleanup', 'both'], true)) {
+                        throw new \LogicException("Wrong cleanup on $fault");
+                    }
+                    $data = null;
+                    $fault = 'retry';
+                    if (ExportHelper::zipContent(['retry' => 'ok']) !== 'complete' || $data !== null) {
+                        throw new \LogicException('Retry failed');
+                    }
+                }
+            }
+            PHP;
+        $faults = ['allocate', 'open', 'add-a', 'add-b', 'count', 'close', 'missing', 'empty', 'read', 'short', 'size'];
+        $source = (new ReflectionClass(ExportHelper::class))->getFileName();
+        $process = new Process([PHP_BINARY, '-n', '-r', $probe, '--', $source, ...$faults, 'throw', 'rollback', 'cleanup', 'both']);
+        $process->mustRun();
+        self::assertSame('', $process->getErrorOutput());
+        self::assertSame(implode("\n", $faults) . "\nprimary\nprimary\nCannot remove temporary ZIP file.\nsecondary\nprimary\n", $process->getOutput());
+    }
+
+    /**
+     * @param array<string, string> $expected
+     */
+    private static function assertZipMembers(string $bytes, array $expected): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'zip_read_');
+        self::assertIsString($path);
+        try {
+            self::assertSame(strlen($bytes), file_put_contents($path, $bytes));
+            $archive = new ZipArchive();
+            self::assertTrue($archive->open($path, ZipArchive::CHECKCONS));
+            try {
+                self::assertSame(count($expected), $archive->numFiles);
+                $index = 0;
+                foreach ($expected as $name => $content) {
+                    self::assertSame($name, $archive->getNameIndex($index));
+                    self::assertSame($content, $archive->getFromIndex($index));
+                    $index++;
+                }
+            } finally {
+                $archive->close();
+            }
+        } finally {
+            unlink($path);
         }
     }
 

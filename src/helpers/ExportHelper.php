@@ -832,40 +832,84 @@ class ExportHelper
             throw new BadRequestHttpException(Craft::t('lindemannrock-base', 'Failed to create temporary ZIP file.'));
         }
 
-        $zip = new \ZipArchive();
-        $opened = $zip->open($tempFile, \ZipArchive::CREATE | \ZipArchive::OVERWRITE);
-        if ($opened !== true) {
-            @unlink($tempFile);
-            throw new BadRequestHttpException(Craft::t('lindemannrock-base', 'Failed to open temporary ZIP file.'));
-        }
-
-        $usedNames = [];
-        foreach ($files as $key => $file) {
-            $name = null;
-            $content = '';
-
-            if (is_array($file)) {
-                $name = $file['name'] ?? null;
-                $content = (string)($file['content'] ?? '');
-            } elseif (is_string($key)) {
-                $name = $key;
-                $content = (string)$file;
+        $failure = null;
+        $writing = false;
+        try {
+            $zip = new \ZipArchive();
+            if ($zip->open($tempFile, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+                throw new BadRequestHttpException(Craft::t('lindemannrock-base', 'Failed to open temporary ZIP file.'));
             }
 
-            if ($name) {
-                $name = self::uniqueZipEntryName(self::sanitizeZipEntryName((string)$name), $usedNames);
-                $usedNames[$name] = true;
-                $zip->addFromString($name, $content);
+            $writing = true;
+            $added = true;
+            $usedNames = [];
+            foreach ($files as $key => $file) {
+                $name = null;
+                $content = '';
+
+                if (is_array($file)) {
+                    $name = $file['name'] ?? null;
+                    $content = (string)($file['content'] ?? '');
+                } elseif (is_string($key)) {
+                    $name = $key;
+                    $content = (string)$file;
+                }
+
+                if ($name) {
+                    $name = self::uniqueZipEntryName(self::sanitizeZipEntryName((string)$name), $usedNames);
+                    // ZIP names have a 16-bit byte length. Longer names can wrap in libzip.
+                    if (strlen($name) > 65535 || !$zip->addFromString($name, $content)) {
+                        $added = false;
+                        break;
+                    }
+                    $usedNames[$name] = true;
+                }
             }
-        }
 
-        $zip->close();
+            $closed = false;
+            if ($added && $usedNames && $zip->numFiles === count($usedNames)) {
+                // close() releases the archive even when it reports a write failure.
+                $writing = false;
+                $closed = $zip->close();
+            }
 
-        $content = file_get_contents($tempFile);
-        unlink($tempFile);
-
-        if ($content === false) {
-            throw new \yii\web\BadRequestHttpException(Craft::t('lindemannrock-base', 'Failed to read generated ZIP file.'));
+            clearstatcache(true, $tempFile);
+            $size = $closed ? filesize($tempFile) : false;
+            $content = $size > 0 ? file_get_contents($tempFile) : false;
+            if ($content === false || strlen($content) !== $size) {
+                throw new BadRequestHttpException(Craft::t('lindemannrock-base', 'Failed to read generated ZIP file.'));
+            }
+        } catch (\Throwable $exception) {
+            $failure = $exception;
+            try {
+                if ($writing) {
+                    // Discard pending additions instead of serializing a partial archive.
+                    $zip->unchangeAll();
+                }
+            } finally {
+                throw $exception;
+            }
+        } finally {
+            try {
+                try {
+                    // A live writer can recreate the file on destruction.
+                    unset($zip);
+                } finally {
+                    clearstatcache(true, $tempFile);
+                    if (file_exists($tempFile) && !unlink($tempFile)) {
+                        throw new \RuntimeException('Cannot remove temporary ZIP file.');
+                    }
+                }
+            } catch (\Throwable $cleanup) {
+                if ($failure === null) {
+                    throw $cleanup;
+                }
+                try {
+                    error_log($cleanup->getMessage());
+                } finally {
+                    throw $failure;
+                }
+            }
         }
 
         return $content;
