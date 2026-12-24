@@ -98,7 +98,7 @@ class CsvImportHelper
                 throw new \RuntimeException('Could not open uploaded file for reading.');
             }
 
-            $headers = fgetcsv($handle, 0, $delimiter);
+            $headers = fgetcsv($handle, 0, $delimiter, escape: '\\');
             if (!$headers) {
                 fclose($handle);
                 throw new \RuntimeException('Could not read CSV headers.');
@@ -112,7 +112,7 @@ class CsvImportHelper
             // Single-column CSVs are valid (e.g., a list of emails or phone numbers)
 
             $allRows = [];
-            while (($row = fgetcsv($handle, 0, $delimiter)) !== false) {
+            while (($row = fgetcsv($handle, 0, $delimiter, escape: '\\')) !== false) {
                 if (!empty($options['maxRows']) && count($allRows) >= (int)$options['maxRows']) {
                     fclose($handle);
                     throw new \RuntimeException('CSV file is too large. Maximum ' . (int)$options['maxRows'] . ' rows allowed. Please split your file into smaller batches.');

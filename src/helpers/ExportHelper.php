@@ -592,10 +592,10 @@ class ExportHelper
         }
 
         $output = fopen('php://temp', 'r+');
-        fputcsv($output, $headers, $delimiter, $enclosure);
+        fputcsv($output, $headers, $delimiter, $enclosure, '\\');
 
         foreach ($rows as $row) {
-            fputcsv($output, self::sanitizeRow(array_values($row)), $delimiter, $enclosure);
+            fputcsv($output, self::sanitizeRow(array_values($row)), $delimiter, $enclosure, '\\');
         }
 
         rewind($output);

@@ -217,6 +217,33 @@ final class ExportHelperTest extends IntegrationTestCase
         );
     }
 
+    public function testCsvContentPreservesBackslashesInHeadersAndQuotedValues(): void
+    {
+        $csv = ExportHelper::csvContent(
+            [['C:\\docs\\\\file', "東京, \"مرحبا\"\na\\\"b", '', '=1+2']],
+            ['File\\Name', 'Note', 'Empty', 'Formula'],
+        );
+
+        $expected = <<<'CSV'
+            "File\Name",Note,Empty,Formula
+            "C:\docs\\file","東京, ""مرحبا""
+            a\"b",,'=1+2
+            CSV;
+        self::assertSame($expected . "\n", $csv);
+    }
+
+    public function testCsvContentEscapesCustomEnclosuresWithASemicolonDelimiter(): void
+    {
+        $csv = ExportHelper::csvContent(
+            [["a\\'b", "l'été;Paris"]],
+            ['A', 'B'],
+            delimiter: ';',
+            enclosure: "'",
+        );
+
+        self::assertSame("A;B\n'a\\'b';'l''été;Paris'\n", $csv);
+    }
+
     public function testCsvContentSanitizesFormulaInjectionValues(): void
     {
         $csv = ExportHelper::csvContent(
@@ -602,7 +629,7 @@ final class ExportHelperTest extends IntegrationTestCase
         rewind($stream);
 
         $rows = [];
-        while (($row = fgetcsv($stream)) !== false) {
+        while (($row = fgetcsv($stream, escape: '\\')) !== false) {
             $rows[] = $row;
         }
         fclose($stream);
