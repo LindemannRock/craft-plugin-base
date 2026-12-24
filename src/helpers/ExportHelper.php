@@ -466,27 +466,16 @@ class ExportHelper
             $rows = self::formatDateColumns($rows, $dateColumns);
         }
 
-        $spreadsheet = new Spreadsheet();
-        $sheet = $spreadsheet->getActiveSheet();
-        $sheetTitle = $options['sheetTitle'] ?? 'Export';
-        $sheet->setTitle(self::sanitizeSheetTitle($sheetTitle));
-        self::writeSheet($sheet, $rows, $headers, $options);
+        $content = self::serializeWorkbook(static function(Spreadsheet $spreadsheet) use ($rows, $headers, $options): void {
+            $sheet = $spreadsheet->getActiveSheet();
+            $sheetTitle = $options['sheetTitle'] ?? 'Export';
+            $sheet->setTitle(self::sanitizeSheetTitle($sheetTitle));
+            self::writeSheet($sheet, $rows, $headers, $options);
+        });
 
-        $tempFile = tempnam(sys_get_temp_dir(), 'excel_export_');
-        if ($tempFile === false) {
-            $spreadsheet->disconnectWorksheets();
+        if ($content === null) {
             throw new \yii\web\BadRequestHttpException(Craft::t('lindemannrock-base', 'Failed to create temporary Excel file.'));
         }
-
-        $writer = new Xlsx($spreadsheet);
-        $writer->save($tempFile);
-
-        $content = file_get_contents($tempFile);
-        unlink($tempFile);
-
-        $spreadsheet->disconnectWorksheets();
-        unset($spreadsheet);
-
         if ($content === false) {
             throw new \yii\web\BadRequestHttpException(Craft::t('lindemannrock-base', 'Failed to read generated Excel file.'));
         }
@@ -515,56 +504,96 @@ class ExportHelper
             throw new BadRequestHttpException(Craft::t('lindemannrock-base', 'No sheets to export.'));
         }
 
-        $spreadsheet = new Spreadsheet();
-        $sheetIndex = 0;
+        $content = self::serializeWorkbook(static function(Spreadsheet $spreadsheet) use ($sheets): void {
+            $sheetIndex = 0;
 
-        foreach ($sheets as $sheetConfig) {
-            if (!is_array($sheetConfig)) {
-                continue;
+            foreach ($sheets as $sheetConfig) {
+                if (!is_array($sheetConfig)) {
+                    continue;
+                }
+
+                $headers = $sheetConfig['headers'] ?? [];
+                $rows = $sheetConfig['rows'] ?? [];
+                $dateColumns = $sheetConfig['dateColumns'] ?? [];
+                $options = $sheetConfig['options'] ?? [];
+                $title = $sheetConfig['title'] ?? ($options['sheetTitle'] ?? ('Sheet ' . ($sheetIndex + 1)));
+
+                if (!empty($dateColumns)) {
+                    $rows = self::formatDateColumns($rows, $dateColumns);
+                }
+
+                $sheet = $sheetIndex === 0 ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
+                $sheet->setTitle(self::sanitizeSheetTitle((string)$title));
+                self::writeSheet($sheet, $rows, $headers, $options);
+
+                $sheetIndex++;
             }
+        });
 
-            $headers = $sheetConfig['headers'] ?? [];
-            $rows = $sheetConfig['rows'] ?? [];
-            $dateColumns = $sheetConfig['dateColumns'] ?? [];
-            $options = $sheetConfig['options'] ?? [];
-            $title = $sheetConfig['title'] ?? ($options['sheetTitle'] ?? ('Sheet ' . ($sheetIndex + 1)));
-
-            if (!empty($dateColumns)) {
-                $rows = self::formatDateColumns($rows, $dateColumns);
-            }
-
-            $sheet = $sheetIndex === 0 ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
-            $sheet->setTitle(self::sanitizeSheetTitle((string)$title));
-            self::writeSheet($sheet, $rows, $headers, $options);
-
-            $sheetIndex++;
-        }
-
-        $tempFile = tempnam(sys_get_temp_dir(), 'excel_export_');
-        if ($tempFile === false) {
-            $spreadsheet->disconnectWorksheets();
+        if ($content === null) {
             throw new \yii\web\BadRequestHttpException(Craft::t('lindemannrock-base', 'Failed to create temporary Excel file.'));
         }
-
-        $writer = new Xlsx($spreadsheet);
-        $writer->save($tempFile);
-
-        $content = file_get_contents($tempFile);
-        unlink($tempFile);
-
         if ($content === false) {
-            $spreadsheet->disconnectWorksheets();
             throw new \yii\web\BadRequestHttpException(Craft::t('lindemannrock-base', 'Failed to read generated Excel file.'));
         }
-
-        $spreadsheet->disconnectWorksheets();
-        unset($spreadsheet);
 
         return self::createResponse(
             $content,
             $filename,
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         );
+    }
+
+    /**
+     * @param callable(Spreadsheet): void $populate
+     * @return string|false|null Workbook bytes, false on incomplete output, null on allocation failure.
+     */
+    private static function serializeWorkbook(callable $populate): string|false|null
+    {
+        $output = null;
+        $failure = null;
+        $content = null;
+        $spreadsheet = new Spreadsheet();
+        try {
+            $populate($spreadsheet);
+
+            // ZipStream can accept a positive short final write. Keep its sink off disk
+            // even for large exports, where php://temp would spill to a file.
+            $output = fopen('php://memory', 'w+b');
+            if ($output !== false) {
+                (new Xlsx($spreadsheet))->save($output);
+                $size = fflush($output) ? ftell($output) : false;
+                $content = false;
+                if ($size !== false && $size >= 22 && (fstat($output)['size'] ?? null) === $size && rewind($output)) {
+                    $bytes = stream_get_contents($output);
+                    // These writers emit the 22-byte ZIP end record without a comment.
+                    if ($bytes !== false && strlen($bytes) === $size && substr($bytes, -22, 4) === "PK\x05\x06") {
+                        $content = $bytes;
+                    }
+                }
+            }
+        } catch (\Throwable $exception) {
+            $failure = $exception;
+        } finally {
+            try {
+                if (is_resource($output) && !fclose($output)) {
+                    $content = false;
+                }
+            } catch (\Throwable $exception) {
+                $failure ??= $exception;
+            }
+            try {
+                $spreadsheet->disconnectWorksheets();
+            } catch (\Throwable $exception) {
+                $failure ??= $exception;
+            }
+        }
+
+        if ($failure !== null) {
+            throw $failure;
+        }
+
+        return $content;
     }
 
     /**
