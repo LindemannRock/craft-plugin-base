@@ -591,22 +591,65 @@ class ExportHelper
             $rows = self::formatDateColumns($rows, $dateColumns);
         }
 
-        $output = fopen('php://temp', 'r+');
-        fputcsv($output, $headers, $delimiter, $enclosure, '\\');
-
-        foreach ($rows as $row) {
-            fputcsv($output, self::sanitizeRow(array_values($row)), $delimiter, $enclosure, '\\');
+        // php://temp can lose earlier bytes on spill or accept only part of a record.
+        // Keep the native encoder on a non-spilling stream, one record at a time.
+        $output = fopen('php://memory', 'w+');
+        $csv = '';
+        $length = 0;
+        $complete = false;
+        if ($output !== false) {
+            try {
+                $complete = self::appendCsvRecord($output, $headers, $delimiter, $enclosure, $csv, $length);
+                foreach ($rows as $row) {
+                    if (!$complete) {
+                        break;
+                    }
+                    $complete = self::appendCsvRecord($output, self::sanitizeRow(array_values($row)), $delimiter, $enclosure, $csv, $length);
+                }
+            } catch (\Throwable $exception) {
+                try {
+                    fclose($output);
+                } finally {
+                    throw $exception;
+                }
+            }
+            $complete = fclose($output) && $complete;
         }
 
-        rewind($output);
-        $csv = stream_get_contents($output);
-        fclose($output);
-
-        if ($csv === false) {
+        if (!$complete || strlen($csv) !== $length) {
             throw new BadRequestHttpException(Craft::t('lindemannrock-base', 'Failed to read generated CSV.'));
         }
 
         return $csv;
+    }
+
+    /**
+     * @param resource $output
+     */
+    private static function appendCsvRecord(
+        $output,
+        array $fields,
+        string $delimiter,
+        string $enclosure,
+        string &$csv,
+        int &$length,
+    ): bool {
+        $written = fputcsv($output, $fields, $delimiter, $enclosure, '\\');
+        if ($written === false || $written <= 0 || !rewind($output)) {
+            return false;
+        }
+
+        $record = stream_get_contents($output);
+        if ($record === false || strlen($record) !== $written || !str_ends_with($record, "\n")) {
+            return false;
+        }
+        if (!ftruncate($output, 0) || !rewind($output)) {
+            return false;
+        }
+
+        $csv .= $record;
+        $length += $written;
+        return true;
     }
 
     /**

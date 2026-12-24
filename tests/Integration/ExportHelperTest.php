@@ -20,6 +20,7 @@ use lindemannrock\base\testing\IntegrationTestCase;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use ReflectionClass;
+use Symfony\Component\Process\Process;
 use ZipArchive;
 
 /**
@@ -196,6 +197,161 @@ final class ExportHelperTest extends IntegrationTestCase
         // Order is insertion-order from the underlying config hash; assert
         // the set, not the sequence, so a future reorder doesn't break this.
         self::assertEqualsCanonicalizing(['csv', 'excel'], ExportHelper::getEnabledFormats());
+    }
+
+    public function testCsvContentIncludesEmptyHeadersAndEmptyRecords(): void
+    {
+        self::assertSame("\n", ExportHelper::csvContent([], []));
+        self::assertSame("A,B\n", ExportHelper::csvContent([], ['A', 'B']));
+        self::assertSame("A,B,C,D\n\n,1,,\n", ExportHelper::csvContent([[], [null, true, false, '']], ['A', 'B', 'C', 'D']));
+    }
+
+    public function testCsvContentPreservesEveryRecordAcrossTheSpillThreshold(): void
+    {
+        $field = str_repeat('a', 1023);
+        $rows = array_fill(0, 2047, [$field]);
+        $prefix = "h\n" . str_repeat($field . "\n", 2047);
+        foreach ([2097151, 2097152, 2097153] as $size) {
+            $last = str_repeat('z', $size - strlen($prefix) - 1);
+            self::assertSame($prefix . $last . "\n", ExportHelper::csvContent([...$rows, [$last]], ['h']));
+        }
+    }
+
+    public function testCsvDownloadPreservesOversizedHeadersAndFinalFieldsAroundShortRecords(): void
+    {
+        $header = str_repeat('H', 2097153);
+        $last = str_repeat('界', 1000000);
+        $response = ExportHelper::dispatchTable(
+            [['b' => 'first', 'a' => '-42'], ['=x', '+12'], ["$last,\n\"end\"", null]],
+            [$header, 'N'],
+            'csv',
+            'records.csv',
+        );
+        self::assertSame("$header,N\nfirst,-42\n'=x,+12\n\"$last,\n\"\"end\"\"\",\n", $response->content);
+    }
+
+    public function testCsvSectionsContainCompleteIndependentMembers(): void
+    {
+        $value = str_repeat('x', 1024);
+        $sections = [
+            ['filename' => 'data/large', 'headers' => ['h'], 'rows' => array_fill(0, 3000, [$value])],
+            ['filename' => 'tail', 'headers' => ['Name'], 'rows' => [['a,b'], ['@end']]],
+        ];
+        $response = ExportHelper::dispatchSections($sections, 'csv', 'records.zip');
+        $path = tempnam(sys_get_temp_dir(), 'csv_sections_');
+        self::assertIsString($path);
+        try {
+            self::assertSame(strlen($response->content), file_put_contents($path, $response->content));
+            $archive = new ZipArchive();
+            self::assertTrue($archive->open($path, ZipArchive::CHECKCONS));
+            try {
+                self::assertSame(2, $archive->numFiles);
+                self::assertSame("h\n" . str_repeat($value . "\n", 3000), $archive->getFromName('data/large.csv'));
+                self::assertSame("Name\n\"a,b\"\n'@end\n", $archive->getFromName('tail.csv'));
+            } finally {
+                $archive->close();
+            }
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function testCsvEncodingFailureLeavesTheResponseUntouchedAndAllowsRetry(): void
+    {
+        $response = Craft::$app->getResponse();
+        $response->content = 'original';
+        $headers = $response->headers->toArray();
+        $value = new class() {
+            public function __toString(): string
+            {
+                throw new \RuntimeException('Cannot encode value');
+            }
+        };
+
+        try {
+            ExportHelper::toCsv([['first'], [$value]], ['Name'], 'failed.csv');
+            self::fail('Expected the encoding exception.');
+        } catch (\RuntimeException $exception) {
+            self::assertSame('Cannot encode value', $exception->getMessage());
+        }
+        self::assertSame('original', $response->content);
+        self::assertSame($headers, $response->headers->toArray());
+        self::assertSame("Name\nok\n", ExportHelper::toCsv([['ok']], ['Name'], 'retry.csv')->content);
+    }
+
+    public function testCsvStreamFailuresRejectPartialOutputAndReleaseTheStream(): void
+    {
+        // Keep namespace overrides confined to a child. Native memory streams have
+        // no disk quota to exhaust, so inject failures at the PHP call boundaries.
+        $probe = <<<'PHP'
+            namespace {
+                class Craft {
+                    public static function t($category, $message) { return $message; }
+                }
+            }
+            namespace yii\web {
+                class BadRequestHttpException extends \Exception {}
+            }
+            namespace lindemannrock\base\helpers {
+                require $argv[1];
+                function fopen($path, $mode) {
+                    global $fault, $stream;
+                    return $stream = $fault === 'open' ? false : \fopen($path, $mode);
+                }
+                function fputcsv($file, $fields, ...$options) {
+                    global $fault;
+                    if ($fields === ['header']) {
+                        return $fault === 'header' ? false : \fputcsv($file, $fields, ...$options);
+                    }
+                    return match ($fault) {
+                        'write' => false,
+                        'zero' => 0,
+                        'partial' => fwrite($file, 'par'),
+                        'count' => \fputcsv($file, $fields, ...$options) - 1,
+                        'both' => throw new \RuntimeException('primary'),
+                        default => \fputcsv($file, $fields, ...$options),
+                    };
+                }
+                function rewind($file) {
+                    return $GLOBALS['fault'] !== 'seek' && \rewind($file);
+                }
+                function stream_get_contents($file) {
+                    return match ($GLOBALS['fault']) {
+                        'read' => false,
+                        'short' => "h\n",
+                        default => \stream_get_contents($file),
+                    };
+                }
+                function ftruncate($file, $size) {
+                    return $GLOBALS['fault'] !== 'reset' && \ftruncate($file, $size);
+                }
+                function fclose($file) {
+                    \fclose($file);
+                    if ($GLOBALS['fault'] === 'both') {
+                        throw new \RuntimeException('secondary');
+                    }
+                    return $GLOBALS['fault'] !== 'close';
+                }
+                foreach (array_slice($argv, 2) as $fault) {
+                    try {
+                        ExportHelper::csvContent([['partial']], ['header']);
+                        throw new \LogicException("Accepted $fault");
+                    } catch (\yii\web\BadRequestHttpException $exception) {
+                        echo "$fault\n";
+                    } catch (\RuntimeException $exception) {
+                        echo $exception->getMessage() . "\n";
+                    }
+                    if (is_resource($stream)) {
+                        throw new \LogicException("Leaked stream on $fault");
+                    }
+                }
+            }
+            PHP;
+        $faults = ['open', 'header', 'write', 'zero', 'partial', 'count', 'seek', 'read', 'short', 'reset', 'close'];
+        $process = new Process([PHP_BINARY, '-r', $probe, '--', (new ReflectionClass(ExportHelper::class))->getFileName(), ...$faults, 'both']);
+        $process->mustRun();
+        self::assertSame('', $process->getErrorOutput());
+        self::assertSame(implode("\n", $faults) . "\nprimary\n", $process->getOutput());
     }
 
     public function testCsvContentQuotesCommasQuotesAndNewlines(): void
@@ -555,8 +711,9 @@ final class ExportHelperTest extends IntegrationTestCase
 
         try {
             self::assertTrue($archive->open($tempFile));
-            self::assertNotFalse($archive->getFromName('summary.csv'));
-            self::assertNotFalse($archive->getFromName('raw-rows.csv'));
+            $date = DateFormatHelper::toDateTimeString(DateFormatHelper::toCraftTimezone('2026-05-22 10:15:30'));
+            self::assertSame("Name,Created\nAlice,\"$date\"\n", $archive->getFromName('summary.csv'));
+            self::assertSame("Name\nBob\n", $archive->getFromName('raw-rows.csv'));
         } finally {
             $archive->close();
             @unlink($tempFile);
