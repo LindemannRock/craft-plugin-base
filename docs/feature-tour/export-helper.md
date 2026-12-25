@@ -79,6 +79,8 @@ Generated timestamp filenames normalize the plugin/prefix and each filename part
 
 ## Exporting Data
 
+For CSV and JSON, pass a number when you want the recipient to calculate with it. Both formats preserve the supplied finite PHP value, so a calculation such as `0.1 + 0.2` can appear as `0.30000000000000004`. Apply any business rounding before export. When every digit matters for display, pass a string such as `'12.3400'` or `'00123'`. JSON keeps those values as strings. For CSV, [import the column as text](../resources/troubleshooting.md#why-did-an-amount-change-in-a-csv-or-json-download) to keep the spelling.
+
 All export methods return a `craft\web\Response` — return them directly from a controller action.
 
 ### CSV Export
@@ -104,6 +106,8 @@ return ExportHelper::toJson($rows, $filename, ['dateCreated']);
 ```
 
 JSON formats date columns as ISO 8601: `2026-01-24T15:45:32+00:00`.
+
+PHP encodes each `JsonSerializable` result before calling the next serializer. During the export, callbacks and nested JSON operations see `serialize_precision=-1`. Leave that setting unchanged. Changing it even briefly can round numbers before Base can detect the change. Base restores the previous setting when the export finishes or throws.
 
 ### Excel Export
 

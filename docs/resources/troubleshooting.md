@@ -144,6 +144,14 @@ Manual cache clearing is still useful after changing settings within the same re
 
 ---
 
+## Why did an amount change in a CSV or JSON download?
+
+Open the file in a text editor first. If the digits are correct there, check how your spreadsheet imports and displays the column. Import phone numbers and identifiers as text to keep a leading plus sign or zeros.
+
+If the file itself contains a rounded amount, check the value your plugin passes to [ExportHelper](../feature-tour/export-helper.md#exporting-data). Older exports could lose digits during conversion. Regenerate the file from the original data after updating Base. An amount already rounded by the source cannot be recovered during export.
+
+If JSON generation fails only on a queue worker, compare its PHP `serialize_precision` setting with the web runtime. When the value differs from `-1` and PHP prevents a temporary override, Base stops the export to avoid returning rounded numbers.
+
 ## Export Button Not Showing
 
 **Symptom:** The export menu component renders nothing.

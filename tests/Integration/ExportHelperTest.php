@@ -199,6 +199,282 @@ final class ExportHelperTest extends IntegrationTestCase
         self::assertEqualsCanonicalizing(['csv', 'excel'], ExportHelper::getEnabledFormats());
     }
 
+    public function testNativeNumbersRoundTripAcrossRuntimePrecisionSettings(): void
+    {
+        $numbers = [
+            0.0, -0.0, 1.0, -4.0, 12.34, round(12.345, 2), 0.1 + 0.2, 1.23456789123456,
+            1234567890123.45, 123456.78, 999999999999999.0, 1000000000000000.0,
+            999999999999999, 1000000000000001, PHP_INT_MIN, PHP_INT_MAX,
+            -1.2e-300, 1.2e300, -1e20, 1e-8, PHP_FLOAT_MAX, PHP_FLOAT_MIN, 5e-324,
+        ];
+        $precision = ini_get('precision');
+        $serialization = ini_get('serialize_precision');
+        try {
+            foreach ([14, 5, 17, -1] as $p) {
+                ini_set('precision', (string)$p);
+                foreach ([-1, 5, 14, 17] as $s) {
+                    ini_set('serialize_precision', (string)$s);
+                    $csv = self::parseCsv(ExportHelper::csvContent([$numbers], ['Values']))[1];
+                    $json = ExportHelper::jsonContent($numbers, [], false);
+                    $decoded = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+                    self::assertStringStartsWith('[0,-0,1,-4,12.34,12.35,0.30000000000000004,1.23456789123456,1234567890123.45,123456.78,', $json);
+                    self::assertSame(['0', '-0', '1', '-4', '12.34', '12.35', '0.30000000000000004'], array_slice($csv, 0, 7));
+                    foreach ($numbers as $i => $number) {
+                        self::assertTrue(is_numeric($csv[$i]));
+                        if (is_int($number)) {
+                            self::assertSame((string)$number, $csv[$i]);
+                            self::assertSame($number, $decoded[$i]);
+                        } else {
+                            self::assertSame(pack('E', $number), pack('E', (float)$csv[$i]));
+                            self::assertTrue(is_int($decoded[$i]) || is_float($decoded[$i]));
+                            self::assertSame($number, (float)$decoded[$i]);
+                        }
+                    }
+                    self::assertSame((string)$p, ini_get('precision'));
+                    self::assertSame((string)$s, ini_get('serialize_precision'));
+                }
+            }
+        } finally {
+            ini_set('precision', $precision);
+            ini_set('serialize_precision', $serialization);
+        }
+    }
+
+    public function testCsvDistinguishesNativeExponentsFromGuardedStringsThroughDelivery(): void
+    {
+        $rows = [[1234567890123.45, -1.2e-300, '-1.2E-300', '12.3400', '+971501234567', '00123', '=2', "東京;\n|", true, false, null]];
+        $headers = ['Values'];
+        self::assertSame(
+            "Values\n1234567890123.45;-1.2E-300;'-1.2E-300;12.3400;+971501234567;00123;'=2;|東京;\n|||;1;;\n",
+            ExportHelper::csvContent($rows, $headers, [], ';', '|'),
+        );
+        $expected = "Values\n1234567890123.45,-1.2E-300,'-1.2E-300,12.3400,+971501234567,00123,'=2,\"東京;\n|\",1,,\n";
+        self::assertSame($expected, ExportHelper::toCsv($rows, $headers, 'data.csv')->content);
+        self::assertSame($expected, ExportHelper::dispatchTable($rows, $headers, 'csv', 'data.csv')->content);
+        $sections = [['filename' => 'data', 'headers' => $headers, 'rows' => $rows]];
+        self::assertZipMembers(ExportHelper::dispatchSections($sections, 'csv', 'data.zip')->content, ['data.csv' => $expected]);
+    }
+
+    public function testJsonDownloadsPreserveProjectedNumbersAndLiteralStrings(): void
+    {
+        $previous = ini_set('serialize_precision', '5');
+        try {
+            $rows = [['amount' => 123456.78, 'date' => '2026-05-22 10:15:30']];
+            $payload = ['ratio' => (object)['video' => 16 / 9], 'texts' => ['12.3400', '00123', '+971501234567', "東京\n\xff"]];
+            $expected = '{"ratio":{"video":1.7777777777777777},"texts":["12.3400","00123","+971501234567","東京\n�"]}';
+            self::assertSame($expected, ExportHelper::toJson($payload, 'a.json', [], false)->content);
+            $pretty = ExportHelper::dispatchTable($rows, [], 'json', 'a.json', [], [], $payload)->content;
+            self::assertStringContainsString("\n    \"ratio\": {", $pretty);
+            self::assertEquals(json_decode($expected), json_decode($pretty));
+            $table = ExportHelper::dispatchTable($rows, [], 'json', 'a.json', ['date']);
+            $item = json_decode($table->content)[0];
+            self::assertSame(123456.78, $item->amount);
+            self::assertSame(DateFormatHelper::toApiString(DateFormatHelper::toCraftTimezone($rows[0]['date'])), $item->date);
+            $sections = [['key' => 'summary', 'rows' => $rows]];
+            $default = ExportHelper::dispatchSections($sections, 'json', 'a.json')->content;
+            self::assertSame($rows, json_decode($default, true)['summary']['rows']);
+            self::assertSame($pretty, ExportHelper::dispatchSections($sections, 'json', 'a.json', $payload)->content);
+            self::assertSame('5', ini_get('serialize_precision'));
+        } finally {
+            ini_set('serialize_precision', $previous);
+        }
+    }
+
+    public function testJsonCallbacksAndFailuresLeaveWorkerPrecisionIntact(): void
+    {
+        $value = new class() implements \JsonSerializable {
+            public int $calls = 0;
+
+            public function jsonSerialize(): array
+            {
+                if (++$this->calls === 2) {
+                    throw new \RuntimeException('Callback failed');
+                }
+                return [ini_get('serialize_precision'), ExportHelper::jsonContent([123456.78], [], false), 16 / 9];
+            }
+        };
+        $previous = ini_set('serialize_precision', '5');
+        try {
+            $expected = '[{"nested":["-1","[123456.78]",1.7777777777777777]}]';
+            $data = [(object)['nested' => $value]];
+            self::assertSame($expected, ExportHelper::jsonContent($data, [], false));
+            try {
+                ExportHelper::jsonContent($data);
+                self::fail('Expected callback failure');
+            } catch (\RuntimeException $error) {
+                self::assertSame('Callback failed', $error->getMessage());
+            }
+            self::assertSame('5', ini_get('serialize_precision'));
+            $recursive = [];
+            $recursive[] = &$recursive;
+            foreach ([INF, -INF, NAN, $recursive] as $invalid) {
+                try {
+                    ExportHelper::jsonContent([$invalid]);
+                    self::fail('Expected JSON rejection');
+                } catch (\yii\web\BadRequestHttpException $error) {
+                    self::assertSame(400, $error->statusCode);
+                }
+                self::assertSame('5', ini_get('serialize_precision'));
+            }
+            self::assertSame($expected, ExportHelper::jsonContent($data, [], false));
+            self::assertSame(3, $value->calls);
+            self::assertSame("Value\nINF\n-INF\n", ExportHelper::csvContent([[INF], [-INF]], ['Value']));
+        } finally {
+            ini_set('serialize_precision', $previous);
+        }
+    }
+
+    public function testJsonCapturesReferencedAmountsAtEachCallback(): void
+    {
+        $shared = (object)['amount' => 0.0];
+        $item = static fn(float $amount) => new class($shared, $amount) implements \JsonSerializable {
+            public function __construct(private object $shared, private float $amount)
+            {
+            }
+
+            public function jsonSerialize(): array
+            {
+                $this->shared->amount = $this->amount;
+                return ['amount' => &$this->shared->amount];
+            }
+        };
+        $rows = [$item(12.34), $item(56.78)];
+        $previous = ini_get('serialize_precision');
+        try {
+            foreach (['5', '17', '14', '-1'] as $setting) {
+                ini_set('serialize_precision', $setting);
+                $result = json_decode(ExportHelper::jsonContent($rows, [], false), true, 512, JSON_THROW_ON_ERROR);
+                self::assertSame([['amount' => 12.34], ['amount' => 56.78]], $result);
+                self::assertSame(56.78, $shared->amount);
+                self::assertSame($setting, ini_get('serialize_precision'));
+            }
+        } finally {
+            ini_set('serialize_precision', $previous);
+        }
+    }
+
+    public function testJsonCapturesMutableObjectsBeforeTheNextCallback(): void
+    {
+        $cursor = new DateTime('2026-12-01', new DateTimeZone('UTC'));
+        $day = static fn(int $day) => new class($cursor, $day) implements \JsonSerializable {
+            public function __construct(private DateTime $cursor, private int $day)
+            {
+            }
+
+            public function jsonSerialize(): array
+            {
+                $this->cursor->setDate(2026, 12, $this->day);
+                return ['day' => $this->cursor];
+            }
+        };
+        $rows = [$day(1), $day(2)];
+        $previous = ini_get('serialize_precision');
+        try {
+            foreach (['5', '17', '14', '-1'] as $setting) {
+                ini_set('serialize_precision', $setting);
+                $result = json_decode(ExportHelper::jsonContent($rows, [], false), false, 512, JSON_THROW_ON_ERROR);
+                self::assertSame('2026-12-01 00:00:00.000000', $result[0]->day->date);
+                self::assertSame('2026-12-02 00:00:00.000000', $result[1]->day->date);
+                self::assertSame('02', $cursor->format('d'));
+                self::assertSame($setting, ini_get('serialize_precision'));
+            }
+        } finally {
+            ini_set('serialize_precision', $previous);
+        }
+    }
+
+    public function testJsonRejectsAChangedPrecisionAndRecoversOnTheNextCall(): void
+    {
+        $changesPrecision = new class() implements \JsonSerializable {
+            public function jsonSerialize(): float
+            {
+                ini_set('serialize_precision', '5');
+                return 123456.78;
+            }
+        };
+        $previous = ini_get('serialize_precision');
+        try {
+            foreach (['-1', '17'] as $setting) {
+                ini_set('serialize_precision', $setting);
+                try {
+                    ExportHelper::jsonContent([$changesPrecision]);
+                    self::fail('Expected rejection of a changed encoding precision.');
+                } catch (\RuntimeException $error) {
+                    self::assertSame('JSON precision changed during encoding.', $error->getMessage());
+                }
+                self::assertSame($setting, ini_get('serialize_precision'));
+                self::assertSame('[123456.78]', ExportHelper::jsonContent([123456.78], [], false));
+            }
+        } finally {
+            ini_set('serialize_precision', $previous);
+        }
+    }
+
+    public function testJsonHonorsObjectShapeAndRestoresExactSettingsAfterCallbackChanges(): void
+    {
+        $previous = ini_get('serialize_precision');
+        $value = new class() implements \JsonSerializable {
+            public float $amount = 123456.78;
+
+            public function jsonSerialize(): self
+            {
+                return $this;
+            }
+        };
+        $mutating = new class() implements \JsonSerializable {
+            public function jsonSerialize(): never
+            {
+                ini_set('serialize_precision', '14');
+                throw new \RuntimeException('Failure after a setting change');
+            }
+        };
+        try {
+            foreach (['05', '-1'] as $setting) {
+                ini_set('serialize_precision', $setting);
+                $date = new class('2026-01-01T12:00:00+00:00') extends \DateTimeImmutable {
+                };
+                self::assertSame(json_encode([$date]), ExportHelper::jsonContent([$date], [], false));
+                $items = [&$value, (object)[], [], (object)['0' => 16 / 9], new \ArrayObject(['nested' => $value])];
+                self::assertSame('[{"amount":123456.78},{},[],{"0":1.7777777777777777},{"nested":{"amount":123456.78}}]', ExportHelper::jsonContent($items, [], false));
+                self::assertInstanceOf(\JsonSerializable::class, $value);
+                self::assertSame($setting, ini_get('serialize_precision'));
+                try {
+                    ExportHelper::jsonContent([$mutating]);
+                    self::fail('Expected the original callback exception');
+                } catch (\RuntimeException $error) {
+                    self::assertSame('Failure after a setting change', $error->getMessage());
+                }
+                self::assertSame($setting, ini_get('serialize_precision'));
+            }
+        } finally {
+            ini_set('serialize_precision', $previous);
+        }
+    }
+
+    public function testRestrictedRuntimeNeverReturnsRoundedJson(): void
+    {
+        $probe = <<<'PHP'
+            require $argv[1];
+            use lindemannrock\base\helpers\ExportHelper;
+            echo ExportHelper::csvContent([[123456.78]], ['N']);
+            try {
+                echo ExportHelper::jsonContent([123456.78], [], false);
+            } catch (RuntimeException $error) {
+                echo 'unavailable';
+            }
+            echo '/', ini_get('serialize_precision');
+            PHP;
+        foreach (['5' => 'unavailable', '-1' => '[123456.78]'] as $setting => $expected) {
+            $process = new Process([
+                PHP_BINARY, '-d', 'disable_functions=ini_set', '-d', 'precision=5', '-d', "serialize_precision=$setting",
+                '-r', $probe, '--', (new ReflectionClass(ExportHelper::class))->getFileName(),
+            ]);
+            $process->mustRun();
+            self::assertSame('', $process->getErrorOutput());
+            self::assertSame("N\n123456.78\n$expected/$setting", $process->getOutput());
+        }
+    }
+
     public function testCsvContentIncludesEmptyHeadersAndEmptyRecords(): void
     {
         self::assertSame("\n", ExportHelper::csvContent([], []));

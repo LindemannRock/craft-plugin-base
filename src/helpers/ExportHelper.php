@@ -408,10 +408,45 @@ class ExportHelper
         }
 
         $flags = $pretty ? JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE : JSON_UNESCAPED_UNICODE;
-        $json = json_encode($data, $flags | JSON_INVALID_UTF8_SUBSTITUTE);
+        $json = self::encodeJson($data, $flags | JSON_INVALID_UTF8_SUBSTITUTE);
 
         if ($json === false) {
             throw new BadRequestHttpException(Craft::t('lindemannrock-base', 'Failed to encode data as JSON: {error}', ['error' => json_last_error_msg()]));
+        }
+
+        return $json;
+    }
+
+    /**
+     * PHP has no per-call JSON precision flag. Keep one native traversal so
+     * each callback result is encoded before the next callback can mutate it.
+     * Callbacks run at round-trip precision and must leave that setting alone.
+     */
+    private static function encodeJson(array $data, int $flags): string|false
+    {
+        $previous = ini_get('serialize_precision');
+        try {
+            if ($previous !== '-1') {
+                if (!function_exists('ini_set')
+                    || ini_set('serialize_precision', '-1') === false
+                    || ini_get('serialize_precision') !== '-1'
+                ) {
+                    throw new \RuntimeException('Cannot enable round-trip JSON precision.');
+                }
+            }
+
+            $json = json_encode($data, $flags);
+            // Detect a setting left changed, not transient writes inside callbacks.
+            if (ini_get('serialize_precision') !== '-1') {
+                throw new \RuntimeException('JSON precision changed during encoding.');
+            }
+        } finally {
+            if (ini_get('serialize_precision') !== $previous) {
+                ini_set('serialize_precision', $previous);
+            }
+        }
+        if (ini_get('serialize_precision') !== $previous) {
+            throw new \RuntimeException('Cannot restore JSON precision.');
         }
 
         return $json;
@@ -1327,6 +1362,12 @@ class ExportHelper
      */
     private static function sanitizeCellValue(mixed $value): mixed
     {
+        // H uses a decimal point and -1 requests PHP's shortest round-trip
+        // representation. Native exponents must bypass the string formula guard.
+        if (is_float($value) && is_finite($value)) {
+            return sprintf('%.*H', -1, $value);
+        }
+
         if (!is_string($value) || $value === '') {
             return $value;
         }
