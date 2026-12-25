@@ -144,6 +144,12 @@ Manual cache clearing is still useful after changing settings within the same re
 
 ---
 
+## Why does a CSV column label start with an apostrophe?
+
+If a field label is `=1+2`, [ExportHelper](../feature-tour/export-helper.md#security) writes `'=1+2` in the CSV header to prevent spreadsheets from evaluating it. The apostrophe is part of the field a CSV reader sees.
+
+If automatic mapping misses the column, select it by position or match the exported spelling. When two labels look identical, check the sample values under each one. Keep the protection in the CSV. For a spreadsheet with literal labels and no visible prefix, choose Excel.
+
 ## Why did an amount change in a CSV or JSON download?
 
 Open the file in a text editor first. If the digits are correct there, check how your spreadsheet imports and displays the column. Import phone numbers and identifiers as text to keep a leading plus sign or zeros.

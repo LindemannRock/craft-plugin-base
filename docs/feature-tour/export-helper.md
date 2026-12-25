@@ -223,11 +223,15 @@ The `toCsv`, `toJson`, and `toExcel` methods call these internally when you pass
 
 ## Security
 
-ExportHelper automatically sanitizes cell values to prevent CSV/Excel formula injection. Values starting with `=`, `@`, `\t`, `\r`, or `\n` are prefixed with a single quote. Values starting with `+` or `-` are allowed only when they are numeric (e.g., phone numbers like `+1234567890`).
+**CSV** applies the same formula guard to column labels and data, including each CSV in a section export. A label such as `=1+2` becomes `'=1+2`. The guard adds an apostrophe for an initial tab, carriage return or line feed, and for `=` or `@` even after leading whitespace. It also guards `+` and `-` unless they introduce digits with an optional decimal part separated by a dot or comma. For example, `+971501234567` and `-12.50` pass through, while `+A1` and `-1e3` get the prefix.
+
+**Excel** stores column labels as text on every sheet. Labels such as `=1+2`, `001`, `+42`, `12.00` and `1E3` keep their spelling without a visible apostrophe. In data rows, only strings flagged by the guard are forced to text. PhpSpreadsheet can still interpret other values as numbers.
+
+**JSON** keeps the original labels and property names. If you match CSV columns by name during import, [check the exported header](../resources/troubleshooting.md#why-does-a-csv-column-label-start-with-an-apostrophe) before mapping it.
 
 ### Custom Writers @since(5.25.0)
 
-If you build your own spreadsheet writer (multi-sheet workbook, custom styling, etc.) and can't route through `toExcel()` / `excelContent()`, use `isDangerousValue()` to apply the same guard inline:
+If you build your own XLSX writer, bind every column label with `setCellValueExplicit($cellRef, $label, DataType::TYPE_STRING)`. For data rows, use `isDangerousValue()` to decide which strings need that treatment.
 
 ```php
 foreach ($row as $value) {

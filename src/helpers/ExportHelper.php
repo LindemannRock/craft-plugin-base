@@ -663,7 +663,7 @@ class ExportHelper
         $complete = false;
         if ($output !== false) {
             try {
-                $complete = self::appendCsvRecord($output, $headers, $delimiter, $enclosure, $csv, $length);
+                $complete = self::appendCsvRecord($output, self::sanitizeRow($headers), $delimiter, $enclosure, $csv, $length);
                 foreach ($rows as $row) {
                     if (!$complete) {
                         break;
@@ -1115,10 +1115,10 @@ class ExportHelper
             return;
         }
 
-        // Write headers
+        // Labels are text even when they look like formulas or numbers.
         $colIndex = 1;
         foreach ($headers as $header) {
-            $sheet->setCellValue(Coordinate::stringFromColumnIndex($colIndex) . '1', $header);
+            $sheet->setCellValueExplicit(Coordinate::stringFromColumnIndex($colIndex) . '1', $header, DataType::TYPE_STRING);
             $colIndex++;
         }
 

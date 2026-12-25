@@ -475,6 +475,152 @@ final class ExportHelperTest extends IntegrationTestCase
         }
     }
 
+    public function testCsvLabelsUseTheRowGuardWithoutChangingJsonOrCallerData(): void
+    {
+        $headers = [
+            'Name', '=1+2', '+A1', '-A1', '@name', '  =x', "\tX", "\rX", "\nX", '+42', '-12,50',
+            '+971501234567', '001', '1E3', '-1e3', '12.00', '#N/A', 'a"b', 'a,b', 'a\\b', 'عربي', '東京', '', 'Name', "a\nb",
+        ];
+        $guarded = [
+            'Name', "'=1+2", "'+A1", "'-A1", "'@name", "'  =x", "'\tX", "'\rX", "'\nX", '+42', '-12,50',
+            '+971501234567', '001', '1E3', "'-1e3", '12.00', '#N/A', 'a"b', 'a,b', 'a\\b', 'عربي', '東京', '', 'Name', "a\nb",
+        ];
+        $record = "Name,'=1+2,'+A1,'-A1,'@name,\"'  =x\",\"'\tX\",\"'\rX\",\"'\nX\",+42,\"-12,50\","
+            . "+971501234567,001,1E3,'-1e3,12.00,#N/A,\"a\"\"b\",\"a,b\",\"a\\b\",عربي,東京,,Name,\"a\nb\"\n";
+        $rows = [$headers];
+        $sections = [['key' => 'labels', 'title' => 'Labels', 'filename' => 'labels', 'headers' => $headers, 'rows' => $rows]];
+        $before = serialize([$headers, $rows, $sections]);
+        $csv = ExportHelper::csvContent($rows, $headers);
+        self::assertSame($record . $record, $csv);
+        self::assertSame([$guarded, $guarded], self::parseCsv($csv));
+        $response = ExportHelper::toCsv($rows, $headers, 'labels.csv');
+        (new \ReflectionMethod($response, 'prepare'))->invoke($response);
+        self::assertSame($csv, $response->content);
+        self::assertSame($csv, ExportHelper::dispatchTable($rows, $headers, 'csv', 'again.csv')->content);
+        self::assertZipMembers(ExportHelper::dispatchSections($sections, 'csv', 'labels.zip')->content, ['labels.csv' => $csv]);
+        self::assertZipMembers(ExportHelper::zipContent(['raw.csv' => "=1+2\n"]), ['raw.csv' => "=1+2\n"]);
+        $json = ExportHelper::dispatchSections($sections, 'json', 'labels.json')->content;
+        self::assertSame(['labels' => ['title' => 'Labels', 'headers' => $headers, 'rows' => $rows]], json_decode($json, true));
+        $data = [['=1+2' => '@name', '+A1' => $headers]];
+        $json = ExportHelper::dispatchTable($rows, $headers, 'json', 'labels.json', jsonData: $data)->content;
+        self::assertSame($data, json_decode($json, true));
+        self::assertSame($before, serialize([$headers, $rows, $sections]));
+    }
+
+    public function testGuardedHeadersKeepCustomCsvQuotingAndLargeFields(): void
+    {
+        $large = '=' . str_repeat('x', 2097153);
+        $invalid = new class() {
+            public function __toString(): string
+            {
+                throw new \RuntimeException('Cannot encode label');
+            }
+        };
+        try {
+            ExportHelper::toCsv([], ['=1+2', $invalid], 'failed.csv');
+            self::fail('Invalid header accepted.');
+        } catch (\RuntimeException $error) {
+            self::assertSame('Cannot encode label', $error->getMessage());
+            self::assertNull(Craft::$app->getResponse()->content);
+        }
+        $csv = ExportHelper::csvContent([], ['=1+2', "l'été;Paris", "a\\'b", $large], delimiter: ';', enclosure: "'");
+        self::assertSame("'''=1+2';'l''été;Paris';'a\\'b';'''$large'\n", $csv);
+        self::assertSame(["'=1+2", "l'été;Paris", "a\\'b", "'" . $large], str_getcsv($csv, ';', "'", '\\'));
+    }
+
+    public function testWorkbookLabelsAreLiteralAcrossSheetsAndDownloads(): void
+    {
+        $headers = [
+            '=1+2', '+42', '1E3', '12.00', '#N/A', '001', '+971501234567', '-42', '+A1', '-A1',
+            '@name', '  =x', "\tX", "\rX", "\nX", 'a"b,c\\d', 'عربي', '東京', '', '東京', "a\nb", 'Name',
+        ];
+        $rows = [$headers];
+        $sheets = [
+            ['title' => 'First', 'headers' => $headers, 'rows' => $rows],
+            ['title' => 'Last', 'headers' => $headers, 'rows' => $rows, 'options' => ['columnWidths' => ['A' => 31]]],
+        ];
+        $before = serialize($sheets);
+        try {
+            ExportHelper::toExcel([[new \stdClass()]], $headers, 'failed.xlsx');
+            self::fail('Invalid cell accepted.');
+        } catch (\PhpOffice\PhpSpreadsheet\Exception) {
+            self::assertNull(Craft::$app->getResponse()->content);
+        }
+        self::assertWorkbookLabels(ExportHelper::excelContent($rows, $headers), $headers, ['Export']);
+        $response = ExportHelper::toExcel($rows, $headers, 'labels.xlsx');
+        (new \ReflectionMethod($response, 'prepare'))->invoke($response);
+        self::assertWorkbookLabels($response->content, $headers, ['Export']);
+        self::assertWorkbookLabels(ExportHelper::dispatchTable($rows, $headers, 'xlsx', 'labels.xlsx')->content, $headers, ['Export']);
+        self::assertWorkbookLabels(ExportHelper::toExcelMulti($sheets, 'both.xlsx')->content, $headers, ['First', 'Last']);
+        self::assertWorkbookLabels(ExportHelper::dispatchSections($sheets, 'excel', 'both.xlsx')->content, $headers, ['First', 'Last']);
+        self::assertSame($before, serialize($sheets));
+    }
+
+    private static function assertWorkbookLabels(string $bytes, array $headers, array $titles): void
+    {
+        $path = self::writeTempFile($bytes, 'xlsx');
+        $zip = new ZipArchive();
+        $opened = false;
+        try {
+            $opened = $zip->open($path, ZipArchive::CHECKCONS);
+            self::assertTrue($opened);
+            $xml = static function(string $name) use ($zip): \SimpleXMLElement {
+                $source = $zip->getFromName("xl/$name.xml");
+                self::assertIsString($source);
+                return new \SimpleXMLElement($source);
+            };
+            $styles = $xml('styles');
+            $strings = $xml('sharedStrings')->si;
+            $sheets = $xml('workbook')->sheets->sheet;
+            self::assertCount(count($titles), $sheets);
+            foreach ($titles as $index => $title) {
+                self::assertSame($title, (string)$sheets[$index]['name']);
+                $sheet = $xml('worksheets/sheet' . ($index + 1));
+                $cells = $sheet->sheetData->row[0]->c;
+                self::assertCount(count($headers), $cells);
+                foreach ($headers as $i => $header) {
+                    $cell = $cells[$i];
+                    self::assertSame(chr(65 + $i) . '1', (string)$cell['r']);
+                    self::assertFalse(isset($cell->f));
+                    if ($header === '') {
+                        // The writer emits a styled blank without a shared string.
+                        self::assertFalse(isset($cell->v));
+                        continue;
+                    }
+                    self::assertSame('s', (string)$cell['t']);
+                    self::assertTrue(isset($cell->v));
+                    self::assertSame(str_replace("\r", "\n", $header), (string)$strings[(int)$cell->v]->t);
+                }
+                $data = $sheet->sheetData->row[1]->c;
+                self::assertSame('s', (string)$data[0]['t']);
+                self::assertFalse(isset($data[0]->f));
+                self::assertSame('=1+2', (string)$strings[(int)$data[0]->v]->t);
+                self::assertSame('42', (string)$data[1]->v);
+                self::assertSame(1000.0, (float)$data[2]->v);
+                self::assertSame('e', (string)$data[4]['t']);
+                self::assertNotSame((string)$data[0]['s'], (string)$cells[0]['s']);
+                $style = $styles->cellXfs->xf[(int)$cells[0]['s']];
+                self::assertSame('1', (string)$styles->fonts->font[(int)$style['fontId']]->b['val']);
+                self::assertSame('FF4A5568', (string)$styles->fills->fill[(int)$style['fillId']]->patternFill->fgColor['rgb']);
+                self::assertSame('frozen', (string)$sheet->sheetViews->sheetView->pane['state']);
+                self::assertSame('A2', (string)$sheet->sheetViews->sheetView->pane['topLeftCell']);
+                self::assertSame('A1:V2', (string)$sheet->autoFilter['ref']);
+                $column = $sheet->cols->col[0];
+                if ($index === 0) {
+                    self::assertSame('true', (string)$column['bestFit']);
+                    self::assertGreaterThan(0, (float)$column['width']);
+                } else {
+                    self::assertSame(31.0, (float)$column['width']);
+                }
+            }
+        } finally {
+            if ($opened === true) {
+                $zip->close();
+            }
+            unlink($path);
+        }
+    }
+
     public function testCsvContentIncludesEmptyHeadersAndEmptyRecords(): void
     {
         self::assertSame("\n", ExportHelper::csvContent([], []));
