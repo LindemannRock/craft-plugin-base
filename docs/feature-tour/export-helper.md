@@ -123,6 +123,41 @@ return ExportHelper::toExcel($rows, $headers, $filename, ['dateCreated'], [
 
 Excel files include styled headers, auto-sized columns, frozen header row, auto-filter, alternating row colors, and thin borders.
 
+#### Choosing cell types @since(5.44.0)
+
+If someone will call a phone number or match an identifier from the sheet, pass it as a PHP string and enable `literalStrings`. Pass counts and amounts as native integers or floats when people will total them.
+
+```php
+return ExportHelper::dispatchTable(
+    rows: [['+971501234567', '1E3', '12.3400', 3, 19.99]],
+    headers: ['Recipient', 'Message', 'Reference', 'Items', 'Price'],
+    format: 'xlsx',
+    filename: 'orders.xlsx',
+    excelOptions: ['literalStrings' => true, 'rejectNumericFallback' => true],
+);
+```
+
+The first three cells keep their spelling. The last two are numbers. Check your database results before switching an existing export. If a count arrives as `'3'`, validate and convert that field at the source. A blanket cast of every numeric-looking string would also convert the message.
+
+Both options default to `false`. Pass them in `options` for `excelContent()` and `toExcel()`, in `excelOptions` for `dispatchTable()`, or in each sheet’s `options` for `toExcelMulti()` and `dispatchSections()`. The formats `excel`, `xlsx` and `xls` all produce XLSX.
+
+- With the default binding, PhpSpreadsheet can interpret `'+14'` as 14, `'1E3'` as 1000 and `'#N/A'` as an error. With `literalStrings`, all three are text. Date columns still use the site timezone. Booleans stay booleans and nulls stay blank. Literal text that would be truncated at 32,767 characters stops the export. Readers may normalize line endings or show empty strings as blanks.
+- With `rejectNumericFallback`, a native number that needs text storage stops the export. Use this for totals, automated imports and viewers that ignore formatting or notes. This option does not validate numeric strings or require a value in every cell.
+
+Literal mode also checks how the XLSX writer escapes text. A single sequence such as `_x0041_` and adjacent sequences such as `_x0041__x0042_` keep their spelling. If two sequences share an underscore, as in `_x0041_x0042_`, a reader can turn the second sequence into a character. Base stops the workbook and identifies the cell when that conversion would change the text.
+
+#### When a number becomes text
+
+Base keeps integers through 15 digits on either side of zero as numbers. A float must round-trip through 15 significant decimal digits and the workbook writer’s numeric conversion. Zero is supported with either sign. Other magnitudes must be at least PHP’s smallest normal float and at most `9.99999999999999E+307`. A long decimal in the worksheet XML can still represent exactly the same float as `19.99`.
+
+If a number fails those checks, Base stores its exact integer digits or a decimal that recreates the original float. For example, PHP’s `0.1 + 0.2` becomes the text `0.30000000000000004`. Base applies no currency rounding. If the business rule calls for rounding, apply it before exporting.
+
+Look for a red **⚠** before the displayed value and open the note on that column’s header. The marker belongs to the cell format. The stored value contains only the number’s spelling. Text may sort separately and be skipped by totals. A narrow column can hide part of the display, and some readers discard notes or formatting. Read the cell type when processing files in code.
+
+Base rejects native `INF`, `-INF` and `NAN` in either mode. It also rejects fallback outside the labeled columns, where it cannot attach the note. A failure stops the entire workbook before download. Check the sheet and cell in the error, correct the source and regenerate the file.
+
+Workbook generation temporarily uses PHP `precision=-1` and restores the previous setting on exit. Leave it unchanged in callbacks. If PHP blocks the required setting, generation fails.
+
 ### Multi-Sheet Excel @since(5.13.1)
 
 ```php
@@ -131,6 +166,7 @@ return ExportHelper::toExcelMulti([
         'title' => 'Users',
         'headers' => ['Name', 'Email'],
         'rows' => $userRows,
+        'options' => ['literalStrings' => true],
     ],
     [
         'title' => 'Orders',
@@ -225,13 +261,13 @@ The `toCsv`, `toJson`, and `toExcel` methods call these internally when you pass
 
 **CSV** applies the same formula guard to column labels and data, including each CSV in a section export. A label such as `=1+2` becomes `'=1+2`. The guard adds an apostrophe for an initial tab, carriage return or line feed, and for `=` or `@` even after leading whitespace. It also guards `+` and `-` unless they introduce digits with an optional decimal part separated by a dot or comma. For example, `+971501234567` and `-12.50` pass through, while `+A1` and `-1e3` get the prefix.
 
-**Excel** stores column labels as text on every sheet. Labels such as `=1+2`, `001`, `+42`, `12.00` and `1E3` keep their spelling without a visible apostrophe. In data rows, only strings flagged by the guard are forced to text. PhpSpreadsheet can still interpret other values as numbers.
+**Excel** stores column labels as text on every sheet. Labels such as `=1+2`, `001`, `+42`, `12.00` and `1E3` keep their spelling without a visible apostrophe. Data rows always protect formula-like strings. Enable `literalStrings` to keep other strings, including signed numbers and error codes, as text too.
 
 **JSON** keeps the original labels and property names. If you match CSV columns by name during import, [check the exported header](../resources/troubleshooting.md#why-does-a-csv-column-label-start-with-an-apostrophe) before mapping it.
 
 ### Custom Writers @since(5.25.0)
 
-If you build your own XLSX writer, bind every column label with `setCellValueExplicit($cellRef, $label, DataType::TYPE_STRING)`. For data rows, use `isDangerousValue()` to decide which strings need that treatment.
+If you build your own XLSX writer, bind every column label with `setCellValueExplicit($cellRef, $label, DataType::TYPE_STRING)`. For legacy data binding, use `isDangerousValue()` as shown below. A custom writer owns its own numeric checks and literal-string handling.
 
 ```php
 foreach ($row as $value) {

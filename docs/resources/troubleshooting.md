@@ -158,6 +158,16 @@ If the file itself contains a rounded amount, check the value your plugin passes
 
 If JSON generation fails only on a queue worker, compare its PHP `serialize_precision` setting with the web runtime. When the value differs from `-1` and PHP prevents a temporary override, Base stops the export to avoid returning rounded numbers.
 
+## Why did Excel drop a plus sign or skip an amount in a total?
+
+If a phone number lost its leading `+` or a message such as `1E3` became `1000`, regenerate the export from the original strings with [literalStrings enabled](../feature-tour/export-helper.md#excel-export). Changing the cell format after opening the file cannot recover the original spelling.
+
+If an amount has a **⚠**, open the note on the column header. Base stored the number as text to preserve its value. Widen the column if necessary. Check the cell type even if your viewer hides the marker. Sorting can group text separately and `SUM` can skip it. Avoid converting the entire column to numbers, which can discard digits.
+
+For a calculation, check that the source supplies native numbers at the intended precision. Enable `rejectNumericFallback` to stop generation if a number would become text. If the error names a cell, check that row for overflow, an undefined calculation or a value outside Excel’s precision range. Native infinities and `NAN` always stop the export.
+
+If Excel cannot preserve the text in a cell, check the original message for more than 32,767 characters or overlapping escape sequences such as `_x0041_x0042_`. Use a JSON export if available to keep the message intact. Disabling literal mode can silently change the text.
+
 ## Export Button Not Showing
 
 **Symptom:** The export menu component renders nothing.

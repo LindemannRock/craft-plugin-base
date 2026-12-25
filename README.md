@@ -9,6 +9,8 @@ Common utilities and building blocks for LindemannRock Craft CMS plugins.
 
 ## Features
 
+- **Excel cell types** — keep phone numbers and identifiers as literal text and flag numbers that Excel cannot store accurately (Base 5.44.0+)
+
 - **Local status filters** — combine filter groups without reloading an editor or submitting its unsaved changes (Base 5.42.0+)
 
 - Browser-side unique identifiers for unsaved collections, with numeric suffixes and optional length limits (Base 5.40.0+)

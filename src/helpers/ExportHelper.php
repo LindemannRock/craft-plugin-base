@@ -12,6 +12,8 @@ use Craft;
 use craft\web\Response;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Cell\DefaultValueBinder;
+use PhpOffice\PhpSpreadsheet\Shared\StringHelper;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
@@ -459,7 +461,7 @@ class ExportHelper
      * @param array $headers Column headers
      * @param string $filename Output filename
      * @param array $dateColumns Column keys to format as database datetime
-     * @param array $options Additional options (sheetTitle, freezeHeader, autoFilter, columnWidths)
+     * @param array $options Additional options (sheetTitle, freezeHeader, autoFilter, columnWidths, literalStrings and rejectNumericFallback since 5.44.0)
      * @return Response
      */
     public static function toExcel(
@@ -487,7 +489,7 @@ class ExportHelper
      * @param array $rows Data rows to export
      * @param array $headers Column headers
      * @param array $dateColumns Column keys to format as database datetime
-     * @param array $options Sheet options (sheetTitle, freezeHeader, autoFilter, columnWidths)
+     * @param array $options Sheet options (sheetTitle, freezeHeader, autoFilter, columnWidths, literalStrings and rejectNumericFallback since 5.44.0)
      * @return string Excel (.xlsx) file bytes
      * @since 5.25.0
      */
@@ -497,15 +499,11 @@ class ExportHelper
         array $dateColumns = [],
         array $options = [],
     ): string {
-        if (!empty($dateColumns)) {
-            $rows = self::formatDateColumns($rows, $dateColumns);
-        }
-
-        $content = self::serializeWorkbook(static function(Spreadsheet $spreadsheet) use ($rows, $headers, $options): void {
+        $content = self::serializeWorkbook(static function(Spreadsheet $spreadsheet) use ($rows, $headers, $options, $dateColumns): void {
             $sheet = $spreadsheet->getActiveSheet();
             $sheetTitle = $options['sheetTitle'] ?? 'Export';
             $sheet->setTitle(self::sanitizeSheetTitle($sheetTitle));
-            self::writeSheet($sheet, $rows, $headers, $options);
+            self::writeSheet($sheet, $rows, $headers, $options, $dateColumns);
         });
 
         if ($content === null) {
@@ -553,13 +551,9 @@ class ExportHelper
                 $options = $sheetConfig['options'] ?? [];
                 $title = $sheetConfig['title'] ?? ($options['sheetTitle'] ?? ('Sheet ' . ($sheetIndex + 1)));
 
-                if (!empty($dateColumns)) {
-                    $rows = self::formatDateColumns($rows, $dateColumns);
-                }
-
                 $sheet = $sheetIndex === 0 ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
                 $sheet->setTitle(self::sanitizeSheetTitle((string)$title));
-                self::writeSheet($sheet, $rows, $headers, $options);
+                self::writeSheet($sheet, $rows, $headers, $options, $dateColumns);
 
                 $sheetIndex++;
             }
@@ -588,15 +582,23 @@ class ExportHelper
         $output = null;
         $failure = null;
         $content = null;
+        $precision = ini_get('precision');
         $spreadsheet = new Spreadsheet();
         try {
+            // The writer casts floats using precision, independently of serialize_precision.
+            if ($precision !== '-1' && (!function_exists('ini_set') || ini_set('precision', '-1') === false)) {
+                throw new \RuntimeException('Cannot enable round-trip XLSX precision.');
+            }
+            self::checkWorkbookPrecision();
             $populate($spreadsheet);
+            self::checkWorkbookPrecision();
 
             // ZipStream can accept a positive short final write. Keep its sink off disk
             // even for large exports, where php://temp would spill to a file.
             $output = fopen('php://memory', 'w+b');
             if ($output !== false) {
                 (new Xlsx($spreadsheet))->save($output);
+                self::checkWorkbookPrecision();
                 $size = fflush($output) ? ftell($output) : false;
                 $content = false;
                 if ($size !== false && $size >= 22 && (fstat($output)['size'] ?? null) === $size && rewind($output)) {
@@ -619,6 +621,16 @@ class ExportHelper
             }
             try {
                 $spreadsheet->disconnectWorksheets();
+            } catch (\Throwable $exception) {
+                $failure ??= $exception;
+            }
+            try {
+                if (ini_get('precision') !== $precision) {
+                    ini_set('precision', $precision);
+                    if (ini_get('precision') !== $precision) {
+                        throw new \RuntimeException('Cannot restore XLSX precision.');
+                    }
+                }
             } catch (\Throwable $exception) {
                 $failure ??= $exception;
             }
@@ -1101,6 +1113,71 @@ class ExportHelper
         };
     }
 
+    private static function checkWorkbookPrecision(): void
+    {
+        if (ini_get('precision') !== '-1') {
+            throw new \RuntimeException('XLSX precision changed during generation.');
+        }
+    }
+
+    private static function excelNumberError(Worksheet $sheet, string $cell): BadRequestHttpException
+    {
+        return new BadRequestHttpException(Craft::t('lindemannrock-base', 'Excel cannot store the value in {cell} as a number.', [
+            'cell' => $sheet->getTitle() . '!' . $cell,
+        ]));
+    }
+
+    private static function writeLiteral(Worksheet $sheet, string $cell, string $value): void
+    {
+        if (str_contains($value, "\r")) {
+            // Explicit binding still normalizes CR unless the workbook opts out.
+            $book = $sheet->getParentOrThrow();
+            $previous = $book->getValueBinder();
+            try {
+                $book->setValueBinder((new DefaultValueBinder())->setPreserveCr(true));
+                $sheet->setCellValueExplicit($cell, $value, DataType::TYPE_STRING);
+            } finally {
+                $book->setValueBinder($previous);
+            }
+        } else {
+            $sheet->setCellValueExplicit($cell, $value, DataType::TYPE_STRING);
+        }
+
+        // Binding can truncate text. Later, the shared-string writer can leave
+        // the second escape active when two sequences share an underscore.
+        // Check that codec separately without serializing the workbook twice.
+        if ($sheet->getCell($cell)->getValue() !== $value
+            || (str_contains($value, '_x')
+                && StringHelper::controlCharacterOOXML2PHP(StringHelper::controlCharacterPHP2OOXML($value)) !== $value)
+        ) {
+            throw new BadRequestHttpException(Craft::t('lindemannrock-base', 'Excel cannot preserve the text in {cell}.', [
+                'cell' => $sheet->getTitle() . '!' . $cell,
+            ]));
+        }
+    }
+
+    private static function fitsExcelNumber(int|float $value): bool
+    {
+        if (is_int($value)) {
+            return abs($value) <= 999999999999999;
+        }
+
+        // A 15-significant-digit decimal must recreate the supplied binary64.
+        // Excel does not support subnormals or magnitudes above its input limit.
+        $magnitude = abs($value);
+        if (($magnitude > 0 && $magnitude < PHP_FLOAT_MIN)
+            || $magnitude > 9.99999999999999E+307
+            || (float)sprintf('%.15H', $value) !== $value
+        ) {
+            return false;
+        }
+
+        // Xlsx recombines some fractional parts. A longer decimal expansion
+        // is fine only when the writer's token still denotes the same float.
+        $token = StringHelper::convertToString($value);
+        return is_numeric($token) && (float)$token === $value;
+    }
+
     /**
      * Write headers and rows to a worksheet
      *
@@ -1109,7 +1186,7 @@ class ExportHelper
      * @param array $headers Column headers
      * @param array $options Sheet options
      */
-    private static function writeSheet(Worksheet $sheet, array $rows, array $headers, array $options = []): void
+    private static function writeSheet(Worksheet $sheet, array $rows, array $headers, array $options, array $dateColumns): void
     {
         if (empty($headers)) {
             return;
@@ -1141,14 +1218,54 @@ class ExportHelper
             ],
         ]);
 
-        // Write data rows — use explicit string type for dangerous values
-        // (prevents formula injection without the visible ' prefix that sanitizeCellValue adds for CSV)
+        $literalStrings = $options['literalStrings'] ?? false;
+        $dateKeys = array_fill_keys($dateColumns, true);
+        $warningStyle = null;
+        $markedColumns = [];
         $rowIndex = 2;
         foreach ($rows as $row) {
             $colIndex = 1;
-            foreach (array_values($row) as $value) {
-                $cellRef = Coordinate::stringFromColumnIndex($colIndex) . $rowIndex;
-                if (self::isDangerousValue($value)) {
+            foreach ($row as $key => $value) {
+                $column = Coordinate::stringFromColumnIndex($colIndex);
+                $cellRef = $column . $rowIndex;
+                if (is_float($value) && !is_finite($value)) {
+                    throw self::excelNumberError($sheet, $cellRef);
+                }
+                if ($value !== null && isset($dateKeys[$key])) {
+                    $date = DateFormatHelper::toCraftTimezone($value instanceof \DateTime ? clone $value : $value);
+                    if ($date !== null) {
+                        $value = DateFormatHelper::toDateTimeString($date);
+                    }
+                }
+
+                if (is_int($value) || is_float($value)) {
+                    if (self::fitsExcelNumber($value)) {
+                        $sheet->setCellValueExplicit($cellRef, $value, DataType::TYPE_NUMERIC);
+                    } else {
+                        if (($options['rejectNumericFallback'] ?? false) || $colIndex > count($headers)) {
+                            throw self::excelNumberError($sheet, $cellRef);
+                        }
+                        $text = is_int($value) ? (string)$value : sprintf('%.*H', -1, $value);
+                        $sheet->setCellValueExplicit($cellRef, $text, DataType::TYPE_STRING);
+                        // Keep the warning out of the stored value. One note per
+                        // affected column avoids a drawing per converted cell.
+                        if ($warningStyle === null) {
+                            $sheet->getStyle($cellRef)->getNumberFormat()->setFormatCode('General;General;General;[Red]"⚠ "@');
+                            $warningStyle = $sheet->getCell($cellRef)->getXfIndex();
+                        } else {
+                            // Body cells share the default style until borders and banding below.
+                            $sheet->getCell($cellRef)->setXfIndex($warningStyle);
+                        }
+                        if (!isset($markedColumns[$column])) {
+                            $note = $sheet->getComment($column . '1');
+                            $note->setWidth('240pt')->setHeight('80pt');
+                            $note->getText()->createTextRun(Craft::t('lindemannrock-base', 'Numbers marked with ⚠ are stored as text and may be excluded from totals.'));
+                            $markedColumns[$column] = true;
+                        }
+                    }
+                } elseif ($literalStrings && is_string($value)) {
+                    self::writeLiteral($sheet, $cellRef, $value);
+                } elseif (self::isDangerousValue($value)) {
                     $sheet->setCellValueExplicit($cellRef, $value, DataType::TYPE_STRING);
                 } else {
                     $sheet->setCellValue($cellRef, $value);
