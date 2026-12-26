@@ -168,6 +168,12 @@ For a calculation, check that the source supplies native numbers at the intended
 
 If Excel cannot preserve the text in a cell, check the original message for more than 32,767 characters or overlapping escape sequences such as `_x0041_x0042_`. Use a JSON export if available to keep the message intact. Disabling literal mode can silently change the text.
 
+## Why did my streaming workbook stop?
+
+For a [streaming XLSX](../feature-tour/export-helper.md#streaming-xlsx) cell error, count the header as row 1 on each named sheet. Check the indicated source value for invalid text, overlapping escapes or a number that loses precision. Preserve identifiers as strings at the source. For calculations, correct the input or choose a format that supports the required precision.
+
+For a staging or verification failure, check worker access to the private directory and available space for both uncompressed sheets and the archive. Discard the attempt and start a fresh one after resolving the cause. Never serve an archive from a failed attempt, even if it opens. If cleanup failed or the worker died, confirm ownership and that no worker is still using the directory before removing its files.
+
 ## Export Button Not Showing
 
 **Symptom:** The export menu component renders nothing.

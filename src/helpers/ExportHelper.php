@@ -10,6 +10,7 @@ namespace lindemannrock\base\helpers;
 
 use Craft;
 use craft\web\Response;
+use lindemannrock\base\export\ExcelNumber;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Cell\DefaultValueBinder;
@@ -1158,18 +1159,11 @@ class ExportHelper
 
     private static function fitsExcelNumber(int|float $value): bool
     {
-        if (is_int($value)) {
-            return abs($value) <= 999999999999999;
-        }
-
-        // A 15-significant-digit decimal must recreate the supplied binary64.
-        // Excel does not support subnormals or magnitudes above its input limit.
-        $magnitude = abs($value);
-        if (($magnitude > 0 && $magnitude < PHP_FLOAT_MIN)
-            || $magnitude > 9.99999999999999E+307
-            || (float)sprintf('%.15H', $value) !== $value
-        ) {
+        if (ExcelNumber::token($value) === null) {
             return false;
+        }
+        if (is_int($value)) {
+            return true;
         }
 
         // Xlsx recombines some fractional parts. A longer decimal expansion

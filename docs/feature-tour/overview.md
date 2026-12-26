@@ -18,6 +18,7 @@ Utility classes for common operations:
 - **[PortableQueueScheduler](portable-queue-scheduler.md)** — Absolute-target delayed scheduling with bounded SQS handoffs and native database-queue delays
 - **[Worker reservation checks](worker-reservations.md)** — decide whether a redelivered job can safely run again
 - **[ExportHelper](export-helper.md)** — CSV, JSON, and Excel exports with configurable format availability and date formatting
+- **[StreamingXlsxWriter](export-helper.md#streaming-xlsx)** — build and verify a private workbook from rows as they arrive
 - **[GeoHelper](geo-helper.md)** — Country names, dial codes, phone validation, and country select options
 - **[PluginHelper](plugin-helper.md)** — Plugin bootstrap, cache paths/keys, Redis cache safeguard, and cross-plugin detection
 - **[CacheHelper](cache-helper.md)** — Bounded Redis tracked-set cleanup plus streaming local cache file count/delete helpers

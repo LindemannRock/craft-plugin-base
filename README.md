@@ -9,6 +9,7 @@ Common utilities and building blocks for LindemannRock Craft CMS plugins.
 
 ## Features
 
+- **Streaming XLSX** — write large workbooks one row at a time and verify the closed file before delivery (Base 5.44.0+)
 - **Excel cell types** — keep phone numbers and identifiers as literal text and flag numbers that Excel cannot store accurately (Base 5.44.0+)
 
 - **Local status filters** — combine filter groups without reloading an editor or submitting its unsaved changes (Base 5.42.0+)

@@ -177,6 +177,53 @@ return ExportHelper::toExcelMulti([
 ], 'full-export.xlsx');
 ```
 
+### Streaming XLSX
+
+Use `StreamingXlsxWriter` (Base 5.44.0+) when the source can yield one row at a time and the result will be delivered as a file. The existing `ExportHelper` Excel methods still use PhpSpreadsheet. They never switch writers or retry your data source.
+
+Create an exclusive local directory outside the web root for each attempt. Give only the worker access (mode `0700`). The example assumes that `$orders` yields one order at a time, `$privateDirectory` already exists and your application supplies `$deliver`.
+
+```php
+use lindemannrock\base\export\StreamingXlsxWriter;
+
+$writer = new StreamingXlsxWriter($privateDirectory);
+try {
+    $writer->beginSheet('Orders', ['Reference', 'Quantity'], [28, 12]);
+    foreach ($orders as $order) {
+        $writer->row([$order['reference'], $order['quantity']]);
+    }
+    $writer->endSheet();
+    $writer->beginSheet('Exceptions', ['Reference', 'Reason']);
+    $writer->endSheet();
+    $file = $writer->finish();
+} finally {
+    $writer->abort();
+}
+
+try {
+    $deliver($file['path'], $file['bytes'], $file['sha256']);
+} finally {
+    if (!unlink($file['path'])) {
+        throw new RuntimeException('Could not remove the delivered workbook.');
+    }
+}
+```
+
+**Choose the cell types at the source.** Pass references like `'00042'` as strings and quantities like `42` as integers. Supply a list of text headers and one value per column in the same order. Project associative records and format dates before submission. Text stays literal, including formula-like headers, URLs, spaces, tabs and line endings. A boolean stays a boolean. `null` writes a blank cell and `''` writes empty text. Readers can display both as blank. A consumer that already converted null to empty text has lost that distinction.
+
+Native numbers follow the 15-digit and magnitude rules above. The streaming writer rejects a number if its actual decimal token cannot reproduce the value. It never rounds to fit or substitutes text. Invalid UTF-8, unsupported XML controls, overlapping escapes, more than 32,767 UTF-16 units or more than 253 line feeds also stop the workbook. Cell errors identify the sheet number and address without printing the value.
+
+**Plan the layout.** The example produces two sheets in order, including a header-only Exceptions sheet. Headers are bold and shaded. Cells wrap and have thin borders. Widths are fixed integers from 1 to 255, defaulting to 18. There is no autosizing or alternating fill. Set `filter: false` or `freeze: false` to disable the header filter or frozen first row.
+
+Sheet names lose surrounding spaces and apostrophes. Base replaces `\ / ? * [ ] :` with hyphens. Use unique names ignoring case after cleanup, up to 31 UTF-16 units (256 input bytes maximum). Avoid empty names, `History`, controls and OOXML escape sequences.
+
+- Allow up to 16,384 columns and 1,048,576 rows per sheet, including the header. Overflow fails by default. With `rollover: true`, the next row starts at A1 on the next available `Sheet2`, `Sheet3` and so on. Continuations keep widths and omit the header, freeze and filter. A later named sheet must still have a unique name.
+- Allow up to 256 physical sheets, 4 MiB for the encoded row through its final cell and 2,000,000,000 bytes of combined worksheet XML. The archive must be smaller than 2 GiB. Reserve space for the worksheet files and the ZIP at the same time.
+
+**Check before publishing.** Call `finish()` once after closing every sheet. It verifies the archive and submitted cells, then returns a closed file, its byte count, SHA-256 and an ordered `sheets` list with `name`, `rows` (including any header) and `columns`. Compare those counts with your source. The writer cannot detect records your query omitted.
+
+Your application owns authorization, queueing, delivery, retention and cleanup of the returned file. The example assumes synchronous delivery. Keep the file until an asynchronous transfer completes. `abort()` releases only writer-owned files and can be repeated. After worker loss, reclaim the private attempt directory only when you know the worker has stopped. See [troubleshooting](../resources/troubleshooting.md#why-did-my-streaming-workbook-stop).
+
 ### ZIP Archive @since(5.13.1)
 
 Bundle multiple files into a ZIP download. Use the content-only helpers (`csvContent` / `excelContent`) to build the pieces, then `toZip` to package them.

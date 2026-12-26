@@ -172,6 +172,21 @@ Both expression methods bind the timezone parameter and accept bare or qualified
 | `formatDateColumns(array $rows, array $dateCols)` | `array` | Format dates for CSV/Excel (Craft TZ, `Y-m-d H:i:s`) |
 | `formatDateColumnsForApi(array $rows, array $dateCols)` | `array` | Format dates for JSON export (ISO 8601) |
 
+### StreamingXlsxWriter @since(5.44.0)
+
+`lindemannrock\base\export\StreamingXlsxWriter`
+
+See [Streaming XLSX](../feature-tour/export-helper.md#streaming-xlsx) for the input limits and file ownership example.
+
+| Method | Returns | Purpose |
+|--------|---------|---------|
+| `__construct(string $directory)` | — | Use an exclusive private local directory |
+| `beginSheet(string $name, array $headers, array $widths = [], bool $filter = true, bool $freeze = true, bool $rollover = false)` | `void` | Start a named sheet and write its header |
+| `row(array $values)` | `void` | Append one positional list matching the header width |
+| `endSheet()` | `void` | Close the current sheet |
+| `finish()` | `array` | Verify and transfer `path`, `bytes`, `sha256` and ordered `sheets` with `name`, `rows` and `columns` |
+| `abort()` | `void` | Close and remove writer-owned files, safe to repeat |
+
 ### GeoHelper
 
 `lindemannrock\base\helpers\GeoHelper`
