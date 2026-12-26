@@ -166,7 +166,9 @@ If an amount has a **⚠**, open the note on the column header. Base stored the 
 
 For a calculation, check that the source supplies native numbers at the intended precision. Enable `rejectNumericFallback` to stop generation if a number would become text. If the error names a cell, check that row for overflow, an undefined calculation or a value outside Excel’s precision range. Native infinities and `NAN` always stop the export.
 
-If Excel cannot preserve the text in a cell, check the original message for more than 32,767 characters or overlapping escape sequences such as `_x0041_x0042_`. Use a JSON export if available to keep the message intact. Disabling literal mode can silently change the text.
+If Excel cannot preserve the text in a cell, use the address in the error to find the source. For example, `Responses!F1` points to the sixth column label on the Responses sheet. Check the label for more than 32,767 characters or overlapping escape sequences such as `_x0041_x0042_`. Choose a shorter, distinct label or reword the overlapping sequence and export again. Every sheet checks its labels, even with `literalStrings` off.
+
+For a data row, check the original value for the same issues. Use a JSON export if available to keep the message intact. Disabling literal mode can silently change the text.
 
 ## Why did my streaming workbook stop?
 

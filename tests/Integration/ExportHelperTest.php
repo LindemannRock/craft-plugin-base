@@ -589,7 +589,7 @@ final class ExportHelperTest extends IntegrationTestCase
                     }
                     self::assertSame('s', (string)$cell['t']);
                     self::assertTrue(isset($cell->v));
-                    self::assertSame(str_replace("\r", "\n", $header), (string)$strings[(int)$cell->v]->t);
+                    self::assertSame($header, (string)$strings[(int)$cell->v]->t);
                 }
                 $data = $sheet->sheetData->row[1]->c;
                 self::assertSame('s', (string)$data[0]['t']);

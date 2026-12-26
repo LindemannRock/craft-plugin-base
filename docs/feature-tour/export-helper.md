@@ -144,7 +144,9 @@ Both options default to `false`. Pass them in `options` for `excelContent()` and
 - With the default binding, PhpSpreadsheet can interpret `'+14'` as 14, `'1E3'` as 1000 and `'#N/A'` as an error. With `literalStrings`, all three are text. Date columns still use the site timezone. Booleans stay booleans and nulls stay blank. Literal text that would be truncated at 32,767 characters stops the export. Readers may normalize line endings or show empty strings as blanks.
 - With `rejectNumericFallback`, a native number that needs text storage stops the export. Use this for totals, automated imports and viewers that ignore formatting or notes. This option does not validate numeric strings or require a value in every cell.
 
-Literal mode also checks how the XLSX writer escapes text. A single sequence such as `_x0041_` and adjacent sequences such as `_x0041__x0042_` keep their spelling. If two sequences share an underscore, as in `_x0041_x0042_`, a reader can turn the second sequence into a character. Base stops the workbook and identifies the cell when that conversion would change the text.
+Base checks string column labels on every sheet, even when `literalStrings` is off. That option controls data rows only. Labels keep their line endings in the file. If a label would be truncated or changed by Excel’s text encoding, the entire export stops before download and the error identifies the sheet and cell (for example, `Responses!F1`).
+
+The same encoding check applies to literal data cells. A single sequence such as `_x0041_` and adjacent sequences such as `_x0041__x0042_` keep their spelling. If two sequences share an underscore, as in `_x0041_x0042_`, a reader can turn the second sequence into a character. Base stops the workbook and identifies the cell when that conversion would change the text.
 
 #### When a number becomes text
 

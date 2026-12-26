@@ -16,8 +16,11 @@ use lindemannrock\base\helpers\DateFormatHelper;
 use lindemannrock\base\helpers\ExportHelper;
 use lindemannrock\base\testing\IntegrationTestCase;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Cell\DefaultValueBinder;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
+use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
 use Symfony\Component\Process\Process;
 use yii\web\BadRequestHttpException;
@@ -225,6 +228,109 @@ final class WorkbookSerializationTest extends IntegrationTestCase
             $this->assertWorkbook($this->download($response, 'two'), $multi);
         }
         self::assertSame('UTC', $date->getTimezone()->getName());
+    }
+
+    public static function headerModes(): iterable
+    {
+        foreach ([false, true] as $literal) {
+            foreach ([false, true] as $multi) {
+                yield ($multi ? 'second sheet' : 'table') . ($literal ? ' literal' : ' inferred') => [$literal, $multi];
+            }
+        }
+    }
+
+    #[DataProvider('headerModes')]
+    public function testHeadersPreserveTextIndependentlyOfBodyBinding(bool $literal, bool $multi): void
+    {
+        $headers = [
+            'Name', 'Name', '', 42, '001', '=1+2', '_x0041_', '_x0041__x0042_', '_x0041B',
+            "東京😀\rمرحبا\r\nnext\n", str_repeat('Q', 32767),
+        ];
+        $rows = [['1E3', PHP_INT_MAX, true, 4, 5, 6, 7, 8, 9, 10, 11]];
+        $options = ['literalStrings' => $literal, 'columnWidths' => ['A' => 19]];
+        $bytes = $multi
+            ? $this->download(ExportHelper::toExcelMulti([['headers' => ['First']], ['headers' => $headers, 'rows' => $rows, 'options' => $options]], 'labels.xlsx'), 'labels.xlsx')
+            : ExportHelper::excelContent($rows, $headers, [], $options);
+
+        $path = $this->createTrackedTempDirectory('labels') . '/labels.xlsx';
+        self::assertSame(strlen($bytes), file_put_contents($path, $bytes));
+        $zip = new ZipArchive();
+        self::assertTrue($zip->open($path, ZipArchive::CHECKCONS));
+        try {
+            $strings = simplexml_load_string($zip->getFromName('xl/sharedStrings.xml'));
+            $number = $multi ? 2 : 1;
+            $sheet = simplexml_load_string($zip->getFromName("xl/worksheets/sheet{$number}.xml"));
+            $cells = $sheet->sheetData->row[0]->c;
+            self::assertCount(count($headers), $cells);
+            foreach ($headers as $index => $label) {
+                $cell = $cells[$index];
+                self::assertSame(Coordinate::stringFromColumnIndex($index + 1) . '1', (string)$cell['r']);
+                self::assertFalse(isset($cell->f));
+                if ($label === '') {
+                    self::assertFalse(isset($cell->v));
+                    continue;
+                }
+                self::assertSame('s', (string)$cell['t']);
+                $encoded = (string)$strings->si[(int)$cell->v]->t;
+                self::assertSame(preg_replace('/_x([0-9A-F]{4})_/', '_x005F_x$1_', (string)$label), $encoded);
+            }
+        } finally {
+            $zip->close();
+        }
+
+        $reader = new Xlsx();
+        $reader->setValueBinder((new DefaultValueBinder())->setPreserveCr(true));
+        $book = $reader->load($path);
+        try {
+            $loaded = $book->getSheet((int)$multi);
+            $headers[2] = null;
+            $headers[3] = '42';
+            $rows[0][0] = $literal ? '1E3' : 1000.0;
+            $rows[0][1] = (string)PHP_INT_MAX;
+            self::assertSame([$headers, ...$rows], $loaded->toArray(null, false, false));
+            self::assertSame(['B1'], array_keys($loaded->getComments()));
+            self::assertTrue($loaded->getStyle('K1')->getFont()->getBold());
+            self::assertSame('A2', $loaded->getFreezePane());
+            self::assertSame('A1:K2', $loaded->getAutoFilter()->getRange());
+        } finally {
+            $book->disconnectWorksheets();
+        }
+    }
+
+    #[DataProvider('headerModes')]
+    public function testLossyHeadersRejectBeforeDeliveryAndAllowRetry(bool $literal, bool $multi): void
+    {
+        $response = Craft::$app->getResponse();
+        $options = ['literalStrings' => $literal, 'sheetTitle' => 'Labels'];
+        $rows = [[1, 2, 3]];
+        $export = static fn(array $headers) => $multi
+            ? ExportHelper::toExcelMulti([['headers' => ['First']], ['headers' => $headers, 'rows' => $rows, 'options' => $options]], 'labels.xlsx')
+            : ExportHelper::toExcel($rows, $headers, 'labels.xlsx', [], $options);
+        $limit = str_repeat('Q', 32767);
+        foreach ([['_x0041_x0042_', '_x0041B'], [$limit . '1', $limit . '2']] as $pair) {
+            $response->format = Response::FORMAT_JSON;
+            $response->data = ['pending'];
+            $response->content = 'original';
+            $response->headers->set('Content-Disposition', 'inline');
+            $before = $response->headers->toArray();
+            $precision = ini_get('precision');
+            try {
+                $export(["A\rB", ...$pair]);
+                self::fail('Lossy header accepted');
+            } catch (BadRequestHttpException $e) {
+                self::assertSame('Excel cannot preserve the text in Labels!B1.', $e->getMessage());
+            }
+            self::assertSame($precision, ini_get('precision'));
+            self::assertSame(Response::FORMAT_JSON, $response->format);
+            self::assertSame(['pending'], $response->data);
+            self::assertSame('original', $response->content);
+            self::assertSame($before, $response->headers->toArray());
+
+            $headers = ['Name', '_x0041__x0042_', '_x0041B'];
+            $expected = $multi ? ['Sheet 1' => [['First']]] : [];
+            $expected['Labels'] = [$headers, ...$rows];
+            $this->assertWorkbook($this->download($export($headers), 'labels.xlsx'), $expected);
+        }
     }
 
     public function testLiteralTextPreservesLineEndingsAndRejectsTruncation(): void

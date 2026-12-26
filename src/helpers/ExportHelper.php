@@ -1189,7 +1189,12 @@ class ExportHelper
         // Labels are text even when they look like formulas or numbers.
         $colIndex = 1;
         foreach ($headers as $header) {
-            $sheet->setCellValueExplicit(Coordinate::stringFromColumnIndex($colIndex) . '1', $header, DataType::TYPE_STRING);
+            $cellRef = Coordinate::stringFromColumnIndex($colIndex) . '1';
+            if (is_string($header)) {
+                self::writeLiteral($sheet, $cellRef, $header);
+            } else {
+                $sheet->setCellValueExplicit($cellRef, $header, DataType::TYPE_STRING);
+            }
             $colIndex++;
         }
 
