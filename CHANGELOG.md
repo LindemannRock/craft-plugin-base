@@ -1,5 +1,29 @@
 # Changelog
 
+## [5.44.0](https://github.com/LindemannRock/craft-plugin-base/compare/v5.43.0...v5.44.0) - 2026-12-28
+
+
+### Added
+
+* **import-export:** add verified streaming XLSX writer ([fb52fa1](https://github.com/LindemannRock/craft-plugin-base/commit/fb52fa116288bb01636eab96d94e899cffb7c60d))
+
+
+### Fixed
+
+* **import-export:** explicitly preserve historical CSV escaping ([1e57094](https://github.com/LindemannRock/craft-plugin-base/commit/1e570949de7622bfa9b6fd160f5e3298d428d930))
+* **import-export:** preserve attachment types and bytes during response preparation ([ad2b732](https://github.com/LindemannRock/craft-plugin-base/commit/ad2b732bd5be4d781588ff5fc6bc931cc05211fd))
+* **import-export:** preserve numeric precision in CSV and JSON exports ([4bf24b2](https://github.com/LindemannRock/craft-plugin-base/commit/4bf24b286b87fea76dbc7b1e2020606592979523))
+* **import-export:** preserve XLSX column labels or reject lossy output ([92c441e](https://github.com/LindemannRock/craft-plugin-base/commit/92c441e8396b4c8405949f4ad8888f1b2e38a51e))
+* **import-export:** preserve XLSX numbers and support literal text cells ([a779037](https://github.com/LindemannRock/craft-plugin-base/commit/a7790379a331ea1b50c62d988e8fc7065ab3311b))
+* **import-export:** prevent CSV truncation when temporary storage fills ([fe44f8c](https://github.com/LindemannRock/craft-plugin-base/commit/fe44f8ce61a219cb67584635b58a409faf4d0afb))
+* **import-export:** prevent XLSX truncation during workbook finalization ([fbef2ad](https://github.com/LindemannRock/craft-plugin-base/commit/fbef2adc1eea4e984c60baf419e6c21bf886aba4))
+* **import-export:** reject incomplete ZIP exports and clean up temporary files ([1acdbe8](https://github.com/LindemannRock/craft-plugin-base/commit/1acdbe8deb006d61f91a5936642cb36de865bd43))
+
+
+### Security
+
+* **import-export:** protect CSV and XLSX column labels from formula evaluation ([2a54c18](https://github.com/LindemannRock/craft-plugin-base/commit/2a54c18013831c024776dd6591118c28eb21e387))
+
 ## [5.43.0](https://github.com/LindemannRock/craft-plugin-base/compare/v5.42.0...v5.43.0) - 2026-12-21
 
 
